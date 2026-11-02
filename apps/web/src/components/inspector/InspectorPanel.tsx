@@ -1,4 +1,16 @@
 import React, { useState, useMemo } from "react";
+import {
+  Code2,
+  Copy,
+  Check,
+  Flame,
+  ArrowUpRight,
+  ArrowDownRight,
+  Box,
+  Compass,
+  AlertCircle,
+  Package,
+} from "lucide-react";
 import type {
   AnalyzedFile,
   ChangeImpactReport,
@@ -17,6 +29,8 @@ interface InspectorPanelProps {
   onAnalyzeImpact: () => void;
   onInspectImpactedFile: (item: ImpactedFile) => void;
   collapsed?: boolean;
+  isSourceModalOpen?: boolean;
+  onToggleSourceModal?: (open: boolean) => void;
 }
 
 type InspectorTab = "overview" | "symbols" | "dependencies" | "dependents" | "impact";
@@ -40,11 +54,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onAnalyzeImpact,
   onInspectImpactedFile,
   collapsed = false,
+  isSourceModalOpen: externalSourceModalOpen,
+  onToggleSourceModal,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
-  const [isSourceModalOpen, setIsSourceModalOpen] = useState(false);
+  const [internalSourceModalOpen, setInternalSourceModalOpen] = useState(false);
+  const showSourceModal =
+    externalSourceModalOpen !== undefined ? externalSourceModalOpen : internalSourceModalOpen;
+  const setSourceModalState = (open: boolean) => {
+    setInternalSourceModalOpen(open);
+    onToggleSourceModal?.(open);
+  };
   const [copiedPath, setCopiedPath] = useState(false);
-  const [selectedImpactFile, setSelectedImpactFile] = useState<ImpactedFile | null>(null);
 
   // Compute incoming dependents for selected file from graph edges
   const dependents = useMemo(() => {
@@ -94,37 +115,40 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   // Render Repository Overview when no file is selected
   if (!selectedFile) {
     return (
-      <aside className={`atlas-inspector-panel ${collapsed ? "collapsed" : ""}`}>
+      <aside className={`inspector-root ${collapsed ? "collapsed" : ""}`}>
         <div className="inspector-header">
-          <span className="eyebrow-tag">ARCHITECTURAL OVERVIEW</span>
-          <h2 className="inspector-title font-serif">Repository Blueprint</h2>
+          <div className="section-eyebrow">
+            <span>INSPECTOR</span>
+          </div>
+          <h2 className="inspector-title">Repository Blueprint</h2>
           <p className="inspector-subtitle">
             {analysis
-              ? `Structural summary of ${analysis.repository}`
+              ? `Structural summary for ${analysis.repository}`
               : "No repository currently loaded"}
           </p>
         </div>
 
         {analysis ? (
           <div className="inspector-body">
-            <div className="overview-stats-grid">
-              <div className="overview-stat-card">
-                <span className="stat-card-label">TOTAL FILES</span>
-                <span className="stat-card-value font-mono">{analysis.totalFiles}</span>
+            {/* Top Metric Cards */}
+            <div className="metric-tiles-grid">
+              <div className="metric-tile">
+                <span className="metric-label">FILES</span>
+                <span className="metric-value font-mono">{analysis.totalFiles}</span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">DEPENDENCIES</span>
-                <span className="stat-card-value font-mono">{analysis.graph.edges.length}</span>
+              <div className="metric-tile">
+                <span className="metric-label">EDGES</span>
+                <span className="metric-value font-mono">{analysis.graph.edges.length}</span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">AST SYMBOLS</span>
-                <span className="stat-card-value font-mono">
+              <div className="metric-tile">
+                <span className="metric-label">SYMBOLS</span>
+                <span className="metric-value font-mono">
                   {analysis.files.reduce((sum, f) => sum + f.symbols.length, 0)}
                 </span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">GRAPH DENSITY</span>
-                <span className="stat-card-value font-mono">
+              <div className="metric-tile">
+                <span className="metric-label">DENSITY</span>
+                <span className="metric-value font-mono">
                   {analysis.totalFiles > 1
                     ? (
                         analysis.graph.edges.length /
@@ -133,32 +157,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     : "0.000"}
                 </span>
               </div>
-              {analysis.summary && analysis.summary.crossPackageEdges > 0 && (
-                <div className="overview-stat-card" style={{ gridColumn: "span 2" }}>
-                  <span className="stat-card-label">MONOREPO PACKAGE LINKS</span>
-                  <span className="stat-card-value font-mono" style={{ color: "var(--atlas-forest, #175B45)" }}>
-                    {analysis.summary.crossPackageEdges} observed
+            </div>
+
+            {/* Monorepo Package Links card */}
+            {analysis.summary && analysis.summary.crossPackageEdges > 0 && (
+              <div className="insight-highlight-card">
+                <div className="insight-card-icon">
+                  <Package size={16} />
+                </div>
+                <div className="insight-card-content">
+                  <span className="insight-card-title">Monorepo Workspace Packages</span>
+                  <span className="insight-card-desc">
+                    {analysis.summary.crossPackageEdges} observed cross-package boundaries linked
                   </span>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Most Connected Hubs */}
             <div className="inspector-section">
-              <span className="section-heading">MOST CONNECTED FILES (HUBS)</span>
-              <ul className="hub-file-list">
+              <span className="section-label">MOST CONNECTED FILES (HUBS)</span>
+              <ul className="hub-list">
                 {topHubFiles.map((hub) => (
-                  <li key={hub.path} className="hub-file-item">
+                  <li key={hub.path} className="hub-item">
                     <button
                       type="button"
-                      className="hub-file-btn"
+                      className="hub-btn"
                       onClick={() => hub.file && onSelectFile(hub.file)}
                     >
                       <div className="hub-info">
                         <span className="hub-name font-mono">{getFileName(hub.path)}</span>
                         <span className="hub-path font-mono">{hub.path}</span>
                       </div>
-                      <span className="hub-badge" title={`${hub.connections} combined in/out dependencies`}>
+                      <span className="hub-count-badge font-mono">
                         {hub.connections} edges
                       </span>
                     </button>
@@ -168,17 +199,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             <div className="inspector-tip-card">
-              <span className="tip-tag">INTERACTIVE ATLAS</span>
+              <div className="tip-header">
+                <Compass size={14} className="tip-icon" />
+                <span>INTERACTIVE GRAPH</span>
+              </div>
               <p>
-                Click any file in the <strong>Repository rail</strong> or any node on the{" "}
-                <strong>Dependency Atlas</strong> to view extracted symbols, incoming dependents,
-                outgoing dependencies, or trace change impact.
+                Click any file node in the graph or select from the left rail to view AST symbols, incoming dependents, outgoing imports, or run change impact analysis.
               </p>
             </div>
           </div>
         ) : (
           <div className="inspector-empty-state">
-            <div className="empty-symbol-icon">⬚</div>
+            <Box size={32} className="empty-icon" />
             <h3>No file selected</h3>
             <p>Select any node in the graph or file in the rail to inspect its code intelligence.</p>
           </div>
@@ -187,86 +219,82 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     );
   }
 
-  // File is selected
-  const hasImpactForThisFile = impactReport && impactReport.changedFile === selectedFile.path;
+  const hasImpactForThisFile =
+    impactReport && impactReport.changedFile === selectedFile.path;
 
   return (
-    <aside className={`atlas-inspector-panel ${collapsed ? "collapsed" : ""}`}>
-      {/* File Header */}
+    <aside className={`inspector-root ${collapsed ? "collapsed" : ""}`}>
+      {/* 1. FILE HEADER */}
       <div className="inspector-header">
-        <div className="file-header-top">
-          <span className="eyebrow-tag">FILE INSPECTOR</span>
-          <span className="lang-tag font-mono">{selectedFile.language}</span>
-        </div>
-        <h2 className="inspector-title font-mono">{getFileName(selectedFile.path)}</h2>
+        <div className="inspector-header-top">
+          <div className="file-title-wrap">
+            <span className="section-eyebrow">INSPECTOR</span>
+            <h2 className="selected-filename font-mono">
+              {getFileName(selectedFile.path)}
+            </h2>
+            <div className="selected-file-meta">
+              <span className="lang-tag font-mono">{selectedFile.language}</span>
+              <span className="file-path font-mono">{selectedFile.path}</span>
+            </div>
+          </div>
 
-        <div className="file-path-strip">
-          <span className="file-path-text font-mono" title={selectedFile.path}>
-            {selectedFile.path}
-          </span>
+          <div className="inspector-header-actions">
+            <button
+              type="button"
+              className="action-icon-btn"
+              onClick={handleCopyPath}
+              title="Copy relative file path"
+            >
+              {copiedPath ? <Check size={14} className="text-green" /> : <Copy size={14} />}
+            </button>
+            <button
+              type="button"
+              className="action-icon-btn"
+              onClick={() => setSourceModalState(true)}
+              title="View source code preview"
+            >
+              <Code2 size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Change Impact Analysis CTA */}
+        <div className="inspector-cta-bar">
           <button
             type="button"
-            className="copy-path-btn"
-            onClick={handleCopyPath}
-            title="Copy path to clipboard"
+            className={`impact-cta-btn ${hasImpactForThisFile ? "active" : ""}`}
+            onClick={onAnalyzeImpact}
+            disabled={impactLoading}
           >
-            {copiedPath ? (
-              <span className="copied-tag">Copied</span>
+            {impactLoading ? (
+              <>
+                <span className="mini-spinner" />
+                <span>Tracing Impact...</span>
+              </>
+            ) : hasImpactForThisFile ? (
+              <>
+                <Flame size={14} />
+                <span>Impact Traced ({impactReport.totalImpactedFiles} files)</span>
+              </>
             ) : (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
+              <>
+                <Flame size={14} />
+                <span>Analyze Change Impact</span>
+              </>
             )}
           </button>
         </div>
+
+        {impactError && (
+          <div className="impact-error-toast font-mono">
+            <AlertCircle size={13} />
+            <span>{impactError}</span>
+          </div>
+        )}
       </div>
 
-      {/* Quick Actions Strip */}
-      <div className="inspector-action-bar">
-        <button
-          type="button"
-          className="atlas-btn atlas-btn-impact"
-          onClick={onAnalyzeImpact}
-          disabled={impactLoading}
-        >
-          {impactLoading ? (
-            <>
-              <span className="loading-spinner" />
-              <span>Analyzing…</span>
-            </>
-          ) : (
-            <>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
-              <span>Analyze Impact</span>
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="atlas-btn atlas-btn-secondary"
-          onClick={() => setIsSourceModalOpen(true)}
-          title="View raw source file with line numbers"
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <polyline points="16 18 22 12 16 6" />
-            <polyline points="8 6 2 12 8 18" />
-          </svg>
-          <span>View Source</span>
-        </button>
-      </div>
-
-      {impactError && (
-        <div className="atlas-alert error-alert compact">
-          <span>{impactError}</span>
-        </div>
-      )}
-
-      {/* Inspector Navigation Tabs */}
-      <div className="inspector-nav-tabs">
+      {/* 2. INSPECTOR TABS */}
+      <div className="inspector-tabs-bar">
         <button
           type="button"
           className={`inspector-tab ${activeTab === "overview" ? "active" : ""}`}
@@ -306,63 +334,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         )}
       </div>
 
-      {/* Tab Contents */}
+      {/* 3. TAB CONTENTS */}
       <div className="inspector-body">
         {/* TAB 1: OVERVIEW */}
         {activeTab === "overview" && (
           <div className="tab-pane">
-            <div className="overview-stats-grid">
-              <div className="overview-stat-card">
-                <span className="stat-card-label">SYMBOLS</span>
-                <span className="stat-card-value font-mono">{selectedFile.symbols.length}</span>
+            <div className="metric-tiles-grid">
+              <div className="metric-tile">
+                <span className="metric-label">SYMBOLS</span>
+                <span className="metric-value font-mono">{selectedFile.symbols.length}</span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">IMPORTS</span>
-                <span className="stat-card-value font-mono">{selectedFile.imports.length}</span>
+              <div className="metric-tile">
+                <span className="metric-label">IMPORTS</span>
+                <span className="metric-value font-mono">{selectedFile.imports.length}</span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">LOCAL DEPS</span>
-                <span className="stat-card-value font-mono">{selectedFile.dependencies.length}</span>
+              <div className="metric-tile">
+                <span className="metric-label">LOCAL DEPS</span>
+                <span className="metric-value font-mono">{selectedFile.dependencies.length}</span>
               </div>
-              <div className="overview-stat-card">
-                <span className="stat-card-label">DEPENDENTS</span>
-                <span className="stat-card-value font-mono">{dependents.length}</span>
+              <div className="metric-tile">
+                <span className="metric-label">DEPENDENTS</span>
+                <span className="metric-value font-mono">{dependents.length}</span>
               </div>
             </div>
 
             <div className="inspector-section">
-              <span className="section-heading">FILE DETAILS</span>
-              <div className="property-row">
-                <span className="prop-name">Extension</span>
-                <span className="prop-value font-mono">{selectedFile.extension}</span>
-              </div>
-              <div className="property-row">
-                <span className="prop-name">Language Parser</span>
-                <span className="prop-value">{selectedFile.language} (Tree-sitter)</span>
-              </div>
-              <div className="property-row">
-                <span className="prop-name">Is Test File</span>
-                <span className="prop-value">{isTestFile(selectedFile.path) ? "Yes" : "No"}</span>
+              <span className="section-label">FILE SPECIFICATIONS</span>
+              <div className="property-table">
+                <div className="property-row">
+                  <span className="prop-name">Extension</span>
+                  <span className="prop-value font-mono">{selectedFile.extension}</span>
+                </div>
+                <div className="property-row">
+                  <span className="prop-name">Parser</span>
+                  <span className="prop-value font-mono">{selectedFile.language} (Tree-sitter)</span>
+                </div>
+                <div className="property-row">
+                  <span className="prop-name">Test File</span>
+                  <span className="prop-value font-mono">
+                    {isTestFile(selectedFile.path) ? "Yes" : "No"}
+                  </span>
+                </div>
               </div>
             </div>
 
             {hasImpactForThisFile && (
-              <div className="impact-summary-box">
-                <div className="impact-box-header">
-                  <span className="impact-box-title">Change Impact Detected</span>
-                  <span className="impact-box-count">{impactReport.totalImpactedFiles} files affected</span>
+              <div className="impact-overview-card">
+                <div className="impact-card-header">
+                  <span className="impact-card-title">Change Impact Propagation</span>
+                  <span className="impact-card-badge font-mono">
+                    {impactReport.totalImpactedFiles} affected
+                  </span>
                 </div>
-                <p className="impact-box-desc">
-                  Changes to this file statically propagate to {impactReport.directDependents} direct and{" "}
-                  {impactReport.transitiveDependents} transitive dependents.
+                <p className="impact-card-desc">
+                  Changes to this file statically propagate to{" "}
+                  <strong>{impactReport.directDependents} direct</strong> and{" "}
+                  <strong>{impactReport.transitiveDependents} transitive</strong> dependents.
                 </p>
-                <button
-                  type="button"
-                  className="atlas-btn atlas-btn-secondary view-impact-btn"
-                  onClick={() => setActiveTab("impact")}
-                >
-                  View Impact Report →
-                </button>
               </div>
             )}
           </div>
@@ -372,19 +400,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeTab === "symbols" && (
           <div className="tab-pane">
             {selectedFile.symbols.length === 0 ? (
-              <p className="muted empty-tab-text">No top-level exported symbols discovered in this file.</p>
+              <p className="empty-tab-text">No top-level declarations extracted from AST.</p>
             ) : (
               <ul className="symbols-list">
                 {selectedFile.symbols.map((sym, idx) => (
                   <li key={`${sym.name}-${idx}`} className="symbol-item">
                     <div className="symbol-info">
-                      <span className="symbol-kind-tag" data-kind={sym.kind}>
-                        {sym.kind}
+                      <span className={`symbol-kind-badge kind-${sym.kind} font-mono`}>
+                        {sym.kind.slice(0, 3)}
                       </span>
                       <span className="symbol-name font-mono">{sym.name}</span>
                     </div>
-                    <span className="symbol-lines font-mono" title={`Lines ${sym.startLine} to ${sym.endLine}`}>
-                      :{sym.startLine}
+                    <span className="symbol-lines font-mono">
+                      L{sym.startLine}–{sym.endLine}
                     </span>
                   </li>
                 ))}
@@ -397,51 +425,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeTab === "dependencies" && (
           <div className="tab-pane">
             {selectedFile.dependencies.length === 0 ? (
-              <p className="muted empty-tab-text">This file has no local repository dependencies.</p>
+              <p className="empty-tab-text">This file has no local repository dependencies.</p>
             ) : (
               <ul className="deps-list">
                 {selectedFile.dependencies.map((depPath) => {
                   const targetFile = analysis?.files.find((f) => f.path === depPath);
-                  const matchingResolved = selectedFile.resolvedImports.find((ri) => ri.resolvedPath === depPath);
-                  const isCrossPackage = matchingResolved?.resolutionMethod === "monorepo_workspace";
+                  const matchingResolved = selectedFile.resolvedImports.find(
+                    (ri) => ri.resolvedPath === depPath
+                  );
+                  const isCrossPackage =
+                    matchingResolved?.resolutionMethod === "monorepo_workspace";
 
                   return (
                     <li key={depPath} className="dep-item">
-                      <div className="dep-info">
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <div className="dep-item-body">
+                        <div className="dep-item-header">
                           <span className="dep-name font-mono">{getFileName(depPath)}</span>
                           {isCrossPackage && (
-                            <span
-                              className="dep-badge-cross"
-                              style={{
-                                fontSize: "10px",
-                                padding: "1px 6px",
-                                borderRadius: "4px",
-                                backgroundColor: "#EBF3EE",
-                                color: "#175B45",
-                                border: "1px solid #C4D9CC",
-                                fontWeight: 600,
-                              }}
-                            >
+                            <span className="workspace-pkg-badge font-mono">
                               Workspace Package
                             </span>
                           )}
                         </div>
                         <span className="dep-path font-mono">{depPath}</span>
                         {matchingResolved && (
-                          <span className="dep-evidence font-mono" style={{ fontSize: "11px", color: "var(--atlas-muted, #64746B)" }}>
-                            Line {matchingResolved.startLine}: import from &quot;{matchingResolved.source}&quot;
+                          <span className="dep-evidence font-mono">
+                            Line {matchingResolved.startLine}: import &ldquo;{matchingResolved.source}&rdquo;
                           </span>
                         )}
                       </div>
                       {targetFile && (
                         <button
                           type="button"
-                          className="atlas-btn-text"
+                          className="jump-btn font-mono"
                           onClick={() => onSelectFile(targetFile)}
-                          title="Jump to this dependency in the atlas"
+                          title="Jump to this dependency in atlas"
                         >
-                          Jump →
+                          Jump <ArrowUpRight size={12} />
                         </button>
                       )}
                     </li>
@@ -456,22 +476,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {activeTab === "dependents" && (
           <div className="tab-pane">
             {dependents.length === 0 ? (
-              <p className="muted empty-tab-text">No other files in this repository import this file.</p>
+              <p className="empty-tab-text">No other files in this repository import this file.</p>
             ) : (
               <ul className="deps-list">
                 {dependents.map((depFile) => (
                   <li key={depFile.path} className="dep-item">
-                    <div className="dep-info">
+                    <div className="dep-item-body">
                       <span className="dep-name font-mono">{getFileName(depFile.path)}</span>
                       <span className="dep-path font-mono">{depFile.path}</span>
                     </div>
                     <button
                       type="button"
-                      className="atlas-btn-text"
+                      className="jump-btn font-mono"
                       onClick={() => onSelectFile(depFile)}
-                      title="Jump to this dependent in the atlas"
+                      title="Jump to this dependent in atlas"
                     >
-                      Jump →
+                      Jump <ArrowDownRight size={12} />
                     </button>
                   </li>
                 ))}
@@ -480,152 +500,58 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         )}
 
-        {/* TAB 5: IMPACT REPORT */}
+        {/* TAB 5: IMPACT */}
         {activeTab === "impact" && hasImpactForThisFile && (
-          <div className="tab-pane impact-report-pane">
-            <div className="impact-stat-bar">
-              <div className="impact-stat">
-                <span className="stat-val">{impactReport.totalImpactedFiles}</span>
-                <span className="stat-lbl">Total Affected</span>
+          <div className="tab-pane">
+            <div className="impact-stats-row">
+              <div className="metric-tile">
+                <span className="metric-label">DIRECT</span>
+                <span className="metric-value font-mono">{impactReport.directDependents}</span>
               </div>
-              <div className="impact-stat">
-                <span className="stat-val">{impactReport.directDependents}</span>
-                <span className="stat-lbl">Direct (1 hop)</span>
-              </div>
-              <div className="impact-stat">
-                <span className="stat-val">{impactReport.transitiveDependents}</span>
-                <span className="stat-lbl">Transitive</span>
+              <div className="metric-tile">
+                <span className="metric-label">TRANSITIVE</span>
+                <span className="metric-value font-mono">{impactReport.transitiveDependents}</span>
               </div>
             </div>
 
-            {/* Selected Impact File Chain Details */}
-            {selectedImpactFile && (
-              <div className="impact-chain-card">
-                <div className="chain-card-header">
-                  <span className="chain-title">Traversed Path Detail</span>
+            <ul className="impact-chain-list">
+              {impactReport.impactedFiles.map((item) => (
+                <li key={item.path} className="impact-chain-item">
+                  <div className="impact-item-header">
+                    <span className="impact-file-name font-mono">{getFileName(item.path)}</span>
+                    <span className={`impact-distance-badge ${item.relationship} font-mono`}>
+                      {item.relationship === "direct" ? "Direct (1)" : `Transitive (${item.distance})`}
+                    </span>
+                  </div>
+                  <span className="impact-chain-path font-mono">{item.path}</span>
+                  <div className="impact-chain-breadcrumbs font-mono">
+                    {item.dependencyChain.map((p, idx) => (
+                      <React.Fragment key={`${p}-${idx}`}>
+                        <span>{getFileName(p)}</span>
+                        {idx < item.dependencyChain.length - 1 && <span className="chain-sep">→</span>}
+                      </React.Fragment>
+                    ))}
+                  </div>
                   <button
                     type="button"
-                    className="close-chain-btn"
-                    onClick={() => setSelectedImpactFile(null)}
+                    className="inspect-impact-btn font-mono"
+                    onClick={() => onInspectImpactedFile(item)}
                   >
-                    ×
+                    Inspect in Atlas →
                   </button>
-                </div>
-                <div className="chain-path-line font-mono">{selectedImpactFile.path}</div>
-                <div className="chain-meta-row">
-                  <span>Relationship: <strong>{selectedImpactFile.relationship}</strong></span>
-                  <span>Distance: <strong>{selectedImpactFile.distance} hops</strong></span>
-                </div>
-                <div className="chain-breadcrumb">
-                  {selectedImpactFile.dependencyChain.map((p, i) => (
-                    <React.Fragment key={p}>
-                      {i > 0 && <span className="chain-arrow">→</span>}
-                      <span className="chain-step font-mono" title={p}>
-                        {getFileName(p)}
-                      </span>
-                    </React.Fragment>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Impacted Source Files */}
-            <div className="inspector-section">
-              <span className="section-heading">POTENTIALLY AFFECTED SOURCE FILES</span>
-              {impactReport.impactedFiles.filter((item) => !isTestFile(item.path)).length === 0 ? (
-                <p className="muted empty-tab-text">No non-test source files were identified.</p>
-              ) : (
-                <ul className="impacted-list">
-                  {impactReport.impactedFiles
-                    .filter((item) => !isTestFile(item.path))
-                    .map((item) => {
-                      const fileObj = analysis?.files.find((f) => f.path === item.path);
-                      return (
-                        <li key={item.path} className="impacted-item">
-                          <div className="impacted-item-info">
-                            <span className="impacted-name font-mono">{getFileName(item.path)}</span>
-                            <div className="impacted-meta">
-                              <span className={`impact-badge ${item.relationship}`}>
-                                {item.relationship} · {item.distance} hop{item.distance > 1 ? "s" : ""}
-                              </span>
-                              <span className="impact-chain-preview font-mono" title={item.dependencyChain.join(" → ")}>
-                                {item.dependencyChain.map(getFileName).join(" → ")}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="impacted-item-actions">
-                            <button
-                              type="button"
-                              className="atlas-btn-text"
-                              onClick={() => {
-                                setSelectedImpactFile(item);
-                                onInspectImpactedFile(item);
-                              }}
-                            >
-                              Trace
-                            </button>
-                            {fileObj && (
-                              <button
-                                type="button"
-                                className="atlas-btn-text"
-                                onClick={() => onSelectFile(fileObj)}
-                              >
-                                View
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                </ul>
-              )}
-            </div>
-
-            {/* Impacted Test Files */}
-            <div className="inspector-section">
-              <span className="section-heading">POTENTIALLY AFFECTED TESTS</span>
-              {impactReport.impactedFiles.filter((item) => isTestFile(item.path)).length === 0 ? (
-                <p className="muted empty-tab-text">No test files detected in the impact set.</p>
-              ) : (
-                <ul className="impacted-list">
-                  {impactReport.impactedFiles
-                    .filter((item) => isTestFile(item.path))
-                    .map((item) => (
-                      <li key={item.path} className="impacted-item test-impact-item">
-                        <div className="impacted-item-info">
-                          <span className="impacted-name font-mono">{getFileName(item.path)}</span>
-                          <span className="impact-badge test-badge">Test · {item.distance} hops</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="atlas-btn-text"
-                          onClick={() => {
-                            setSelectedImpactFile(item);
-                            onInspectImpactedFile(item);
-                          }}
-                        >
-                          Trace
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </div>
-
-            <p className="impact-disclaimer">
-              Impacted files are statically traced via import declarations. This identifies potential
-              reachability, not guaranteed runtime breakage.
-            </p>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
 
-      {/* Real Source Code Preview Modal */}
-      {isSourceModalOpen && (
+      {/* Source Preview Modal */}
+      {showSourceModal && (
         <SourcePreviewModal
           repositoryName={analysis?.repository ?? "RepoGraph"}
           filePath={selectedFile.path}
-          onClose={() => setIsSourceModalOpen(false)}
+          onClose={() => setSourceModalState(false)}
         />
       )}
     </aside>

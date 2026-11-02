@@ -1,4 +1,10 @@
 import React, { useState, useMemo } from "react";
+import {
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  ChevronDown,
+} from "lucide-react";
 import type { AnalyzedFile } from "../../api";
 
 interface FileTreeProps {
@@ -146,12 +152,12 @@ export const FileTree: React.FC<FileTreeProps> = ({
     });
 
     return (
-      <ul className="atlas-tree-list">
+      <ul className="tree-list">
         {entries.map((item) => {
           if (item.isDirectory) {
             const isCollapsed = collapsedFolders.has(item.path);
             return (
-              <li key={item.path} className="atlas-tree-node directory-node">
+              <li key={item.path} className="tree-node directory-node">
                 <button
                   type="button"
                   className="tree-row directory-row"
@@ -159,20 +165,12 @@ export const FileTree: React.FC<FileTreeProps> = ({
                   onClick={() => toggleFolder(item.path)}
                   title={item.path}
                 >
-                  <svg
-                    className={`folder-chevron ${isCollapsed ? "collapsed" : "expanded"}`}
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                  <svg className="folder-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                  </svg>
+                  <span className="folder-chevron">
+                    {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  </span>
+                  <span className="folder-icon">
+                    {isCollapsed ? <Folder size={14} /> : <FolderOpen size={14} />}
+                  </span>
                   <span className="folder-name font-mono">{item.name}</span>
                 </button>
                 {!isCollapsed && renderTree(item, depth + 1)}
@@ -187,7 +185,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           const badge = getLanguageBadge(file.extension);
 
           return (
-            <li key={file.path} className="atlas-tree-node file-node">
+            <li key={file.path} className="tree-node file-node">
               <button
                 type="button"
                 className={`tree-row file-row ${isSelected ? "selected" : ""} ${isChanged ? "is-changed-root" : ""} ${isImpacted ? "is-impacted" : ""}`}
@@ -230,10 +228,10 @@ export const FileTree: React.FC<FileTreeProps> = ({
     return (
       <div className="tree-empty-state">
         <p className="empty-hint">No matching files found</p>
-        <small className="muted">Try adjusting your search query or language filter.</small>
+        <span className="empty-sub">Adjust your search query or language filter.</span>
       </div>
     );
   }
 
-  return <div className="atlas-tree-container">{renderTree(rootNode)}</div>;
+  return <div className="tree-container">{renderTree(rootNode)}</div>;
 };

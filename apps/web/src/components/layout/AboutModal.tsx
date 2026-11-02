@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { X, Sparkles, Layers, GitBranch, Zap, Keyboard } from "lucide-react";
 
 interface AboutModalProps {
   onClose: () => void;
@@ -14,87 +15,108 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
   }, [onClose]);
 
   return (
-    <div className="atlas-modal-backdrop" onClick={onClose}>
-      <div className="atlas-about-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-dialog about-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div className="modal-header-info">
-            <span className="eyebrow-tag">ARCHITECTURAL GUIDE</span>
-            <h2 className="modal-title font-serif">RepoGraph: The Code Atlas</h2>
+          <div className="modal-header-text">
+            <span className="section-eyebrow">SYSTEM ARCHITECTURE</span>
+            <h2 className="modal-title font-sans">RepoGraph — Linear × Vercel × Raycast</h2>
           </div>
-          <button type="button" className="modal-close-btn" onClick={onClose} title="Close (Esc)">
-            ×
+          <button type="button" className="modal-close-icon" onClick={onClose} title="Close (Esc)">
+            <X size={16} />
           </button>
         </div>
 
-        <div className="modal-body about-modal-body">
-          <p className="lead-text font-serif">
-            A distinctive, editorial code-intelligence workspace designed to explore large codebases like an interactive geographic atlas.
+        <div className="modal-body">
+          <p className="about-hero-text">
+            A developer-first code intelligence workspace that combines <strong>Linear&apos;s design discipline</strong>, <strong>Vercel&apos;s technical minimalism</strong>, and <strong>Raycast&apos;s interaction design</strong> to let you understand your codebase visually.
           </p>
 
-          <div className="about-grid">
-            <div className="about-card">
-              <span className="about-card-title">AST Tree-sitter Extraction</span>
-              <p className="muted">
-                Parses source files directly into concrete syntax trees to extract functions, classes, interfaces, and type declarations with exact line boundaries.
+          <div className="about-pillars-grid">
+            <div className="pillar-card">
+              <div className="pillar-header">
+                <Zap size={15} className="text-blue" />
+                <span className="pillar-title">AST Tree-sitter Parser</span>
+              </div>
+              <p className="pillar-desc">
+                Extracts functions, classes, interfaces, types, and variables directly from concrete syntax trees with exact byte and line spans.
               </p>
             </div>
 
-            <div className="about-card">
-              <span className="about-card-title">Deterministic Import Resolution</span>
-              <p className="muted">
-                Resolves relative ES module and TypeScript imports to explicit canonical file paths inside validated workspace boundaries.
+            <div className="pillar-card">
+              <div className="pillar-header">
+                <Layers size={15} className="text-blue" />
+                <span className="pillar-title">Monorepo Import Resolver</span>
+              </div>
+              <p className="pillar-desc">
+                Discovers monorepo workspaces and maps cross-package aliases (e.g. <code>@repograph/*</code>) directly to source entry points.
               </p>
             </div>
 
-            <div className="about-card">
-              <span className="about-card-title">Reverse BFS Impact Traversal</span>
-              <p className="muted">
-                When a file is modified, traces all reachable dependent consumers through a reverse breadth-first search, calculating distance hops and propagation chains.
+            <div className="pillar-card">
+              <div className="pillar-header">
+                <GitBranch size={15} className="text-orange" />
+                <span className="pillar-title">Reverse BFS Impact Traversal</span>
+              </div>
+              <p className="pillar-desc">
+                Traces reverse dependency propagation chains with deterministic distance tiers (Direct vs. Transitive) when files change.
               </p>
             </div>
 
-            <div className="about-card">
-              <span className="about-card-title">Warm Ivory Visual Identity</span>
-              <p className="muted">
-                Uses warm ivory surfaces, forest-green primary actions, burnt-orange impact highlights, and editorial typography for clarity and visual longevity.
+            <div className="pillar-card">
+              <div className="pillar-header">
+                <Sparkles size={15} className="text-blue" />
+                <span className="pillar-title">Precision Light Design System</span>
+              </div>
+              <p className="pillar-desc">
+                Cool neutral surfaces (<code>#F7F8FA</code>), crisp borders (<code>#E5E7EB</code>), electric blue accents (<code>#4563EB</code>), and Geist typography.
               </p>
             </div>
           </div>
 
-          <div className="shortcuts-section">
-            <span className="section-heading">KEYBOARD SHORTCUTS & INTERACTIONS</span>
-            <div className="shortcuts-grid font-mono">
-              <div className="shortcut-row">
-                <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>
-                <span>Focus global search input</span>
+          <div className="shortcuts-card">
+            <div className="shortcuts-title-row">
+              <Keyboard size={14} />
+              <span className="shortcuts-heading">KEYBOARD SHORTCUTS</span>
+            </div>
+            <div className="shortcuts-table font-mono">
+              <div className="shortcut-item">
+                <div className="keys">
+                  <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>
+                </div>
+                <span className="label">Open Raycast Command Palette</span>
               </div>
-              <div className="shortcut-row">
-                <kbd>Esc</kbd>
-                <span>Close modal or deselect current item</span>
+              <div className="shortcut-item">
+                <div className="keys">
+                  <kbd>⌘P</kbd> / <kbd>Ctrl+P</kbd>
+                </div>
+                <span className="label">Quick File Switcher</span>
               </div>
-              <div className="shortcut-row">
-                <kbd>Alt+1</kbd>
-                <span>Toggle Explorer sidebar</span>
+              <div className="shortcut-item">
+                <div className="keys">
+                  <kbd>Alt+1</kbd>
+                </div>
+                <span className="label">Toggle Workspace Explorer</span>
               </div>
-              <div className="shortcut-row">
-                <kbd>Alt+2</kbd>
-                <span>Toggle Inspector panel</span>
+              <div className="shortcut-item">
+                <div className="keys">
+                  <kbd>Alt+2</kbd>
+                </div>
+                <span className="label">Toggle Details Inspector</span>
               </div>
-              <div className="shortcut-row">
-                <kbd>Scroll</kbd> / <kbd>Pinch</kbd>
-                <span>Smooth zoom graph canvas</span>
-              </div>
-              <div className="shortcut-row">
-                <kbd>Drag</kbd>
-                <span>Pan atlas viewport</span>
+              <div className="shortcut-item">
+                <div className="keys">
+                  <kbd>Esc</kbd>
+                </div>
+                <span className="label">Close modals / Clear selection</span>
               </div>
             </div>
           </div>
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="atlas-btn atlas-btn-primary" onClick={onClose}>
-            Back to Atlas
+          <button type="button" className="btn-primary" onClick={onClose}>
+            Done
           </button>
         </div>
       </div>

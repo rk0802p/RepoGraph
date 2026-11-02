@@ -1,101 +1,131 @@
-/* RepoGraph: The Code Atlas — Design Tokens */
+/* RepoGraph — Linear × Vercel × Raycast Design System
+ * Theme: RepoGraph / Precision Light
+ * Modern Light · Developer-first · Minimal · Precision UI
+ */
 
 :root {
-  /* Canvas & Surfaces */
-  --color-canvas: #F4F1E8;
-  --color-canvas-subtle: #EDE9DD;
-  --color-surface: #FBF9F3;
-  --color-surface-hover: #F6F3EB;
-  --color-surface-active: #EFECE2;
-  --color-surface-elevated: #FFFFFF;
-  --color-surface-sunken: #ECE8DC;
+  /* 1. Surfaces & Backgrounds */
+  --bg-app: #F7F8FA;
+  --bg-panel: #FFFFFF;
+  --bg-subtle: #F2F4F7;
+  --bg-hover: #EAEEF3;
+  --bg-active: #E2E6EC;
+  --bg-elevated: #FFFFFF;
+  --bg-sunken: #ECEFF3;
+  --bg-overlay: rgba(23, 25, 31, 0.4);
 
-  /* Ink & Typography */
-  --color-ink: #202923;
-  --color-ink-muted: #5A625B;
-  --color-ink-subtle: #858E86;
-  --color-ink-faint: #ACB3AC;
-  --color-ink-inverse: #FBF9F3;
+  /* 2. Text & Typography */
+  --text-primary: #17191F;
+  --text-secondary: #737B8C;
+  --text-muted: #9BA3B1;
+  --text-inverse: #FFFFFF;
 
-  /* Borders & Dividers */
-  --color-border: #DCD9CE;
-  --color-border-subtle: #E8E5DC;
-  --color-border-strong: #BFBBB0;
-  --color-border-focus: #175B45;
+  /* 3. Borders & Dividers */
+  --border-subtle: #E5E7EB;
+  --border-default: #E5E7EB;
+  --border-strong: #D1D5DB;
+  --border-focus: #4563EB;
 
-  /* Forest Green (Primary Brand & Navigation) */
-  --color-forest: #175B45;
-  --color-forest-hover: #124836;
-  --color-forest-active: #0D3628;
-  --color-forest-tint: #EBF3EF;
-  --color-forest-border: #A3C9BC;
+  /* 4. Primary Accent: Electric Blue (Linear/Raycast Influence) */
+  --color-accent: #4563EB;
+  --color-accent-hover: #3651D4;
+  --color-accent-active: #2940B8;
+  --color-accent-subtle: #EDF1FF;
+  --color-accent-border: #C7D4FB;
 
-  /* Sage Green (Secondary & Structural) */
-  --color-sage: #8DA58D;
-  --color-sage-subtle: #B8CBB8;
-  --color-sage-tint: #F1F5F1;
-  --color-sage-border: #C8D7C8;
+  /* 5. Semantic Colors */
+  --color-success: #159B75;
+  --color-success-subtle: #E7F7F2;
+  --color-success-border: #A3DFC9;
 
-  /* Burnt Orange / Ember (Change-Impact & Alerts) */
-  --color-ember: #E66A3C;
-  --color-ember-hover: #D3592B;
-  --color-ember-active: #BD4A20;
-  --color-ember-tint: #FDF1EB;
-  --color-ember-border: #F7BAA1;
+  --color-impact: #E87942;
+  --color-impact-hover: #D66731;
+  --color-impact-subtle: #FDF1EB;
+  --color-impact-border: #F8C5AF;
 
-  /* Semantic Alerts */
-  --color-danger: #D9483B;
-  --color-danger-tint: #FDEEED;
-  --color-warning: #D97706;
-  --color-warning-tint: #FEF3C7;
-  --color-info: #2563EB;
-  --color-info-tint: #EFF6FF;
-  --color-success: #15803D;
-  --color-success-tint: #ECFDF5;
+  --color-danger: #E5484D;
+  --color-danger-subtle: #FEECEE;
+  --color-danger-border: #F8B4B8;
 
-  /* Language Tags */
-  --tag-ts: #2D68C4;
-  --tag-ts-bg: #EAF1FA;
-  --tag-js: #A1741B;
-  --tag-js-bg: #FAF3E6;
-  --tag-json: #68727A;
-  --tag-json-bg: #EEF1F3;
-  --tag-md: #546E7A;
-  --tag-md-bg: #ECEFF1;
-  --tag-css: #8C439E;
-  --tag-css-bg: #F6EDF8;
+  --color-warning: #F59E0B;
+  --color-warning-subtle: #FEF7E6;
+  --color-warning-border: #FCD68A;
 
-  /* Graph Specific */
-  --graph-node-bg: #FBF9F3;
-  --graph-node-border: #DCD9CE;
-  --graph-node-label: #202923;
-  --graph-node-sub: #6F756D;
-  --graph-edge: #9BA39B;
-  --graph-edge-hover: #175B45;
-  --graph-edge-impact: #E66A3C;
+  /* 6. Language Tag Colors (Clean Vercel/Linear Badges) */
+  --tag-ts: #3178C6;
+  --tag-ts-bg: #EFF6FC;
+  --tag-js: #D97706;
+  --tag-js-bg: #FEF9EB;
+  --tag-json: #6B7280;
+  --tag-json-bg: #F3F4F6;
+  --tag-md: #0D9488;
+  --tag-md-bg: #F0FDFA;
+  --tag-css: #8B5CF6;
+  --tag-css-bg: #F5F3FF;
 
-  /* Typography Families */
-  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+  /* 7. Graph Specific Styling */
+  --graph-canvas-bg: #FFFFFF;
+  --graph-dot-color: #E5E7EB;
+  --graph-node-bg: #FFFFFF;
+  --graph-node-border: #E5E7EB;
+  --graph-node-text: #17191F;
+  --graph-node-sub: #737B8C;
+  --graph-node-hover-border: #9BA3B1;
+  --graph-node-selected-bg: #EDF1FF;
+  --graph-node-selected-border: #4563EB;
+  --graph-node-selected-text: #4563EB;
+  --graph-edge: #E5E7EB;
+  --graph-edge-arrow: #9BA3B1;
+  --graph-edge-active: #4563EB;
+  --graph-edge-impact: #E87942;
 
-  /* Elevations */
-  --shadow-xs: 0 1px 2px rgba(32, 41, 35, 0.04);
-  --shadow-sm: 0 2px 4px rgba(32, 41, 35, 0.05), 0 1px 2px rgba(32, 41, 35, 0.03);
-  --shadow-md: 0 4px 12px -2px rgba(32, 41, 35, 0.08), 0 2px 4px -2px rgba(32, 41, 35, 0.04);
-  --shadow-lg: 0 12px 28px -4px rgba(32, 41, 35, 0.12), 0 4px 8px -2px rgba(32, 41, 35, 0.04);
-  --shadow-panel: 0 0 0 1px var(--color-border), 0 4px 16px rgba(32, 41, 35, 0.06);
+  /* 8. Typography Families (Geist Sans + Geist Mono) */
+  --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'Geist Mono', 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
 
-  /* Radii */
+  /* 9. Elevations & Shadows (Crisp, High-Precision) */
+  --shadow-xs: 0 1px 2px rgba(23, 25, 31, 0.04);
+  --shadow-sm: 0 1px 3px rgba(23, 25, 31, 0.06), 0 1px 2px rgba(23, 25, 31, 0.03);
+  --shadow-md: 0 4px 6px -1px rgba(23, 25, 31, 0.06), 0 2px 4px -2px rgba(23, 25, 31, 0.03);
+  --shadow-lg: 0 10px 15px -3px rgba(23, 25, 31, 0.08), 0 4px 6px -4px rgba(23, 25, 31, 0.03);
+  --shadow-popover: 0 12px 32px rgba(23, 25, 31, 0.12), 0 2px 6px rgba(23, 25, 31, 0.04);
+  --shadow-palette: 0 20px 48px rgba(23, 25, 31, 0.16), 0 4px 12px rgba(23, 25, 31, 0.06);
+
+  /* 10. Radii */
   --radius-xs: 3px;
   --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
   --radius-pill: 9999px;
 
-  /* Transitions */
-  --transition-fast: 120ms ease;
-  --transition-normal: 200ms ease;
-  --transition-slow: 300ms ease;
+  /* 11. Transitions */
+  --transition-fast: 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-normal: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-smooth: 240ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* 12. Workspace Dimensions */
+  --topbar-height: 50px;
+  --sidebar-width: 284px;
+  --inspector-width: 340px;
+
+  /* 13. Precision Light Compatibility Aliases */
+  --color-canvas: var(--bg-app);
+  --color-surface: var(--bg-panel);
+  --color-surface-hover: var(--bg-hover);
+  --color-surface-sunken: var(--bg-sunken);
+  --color-surface-elevated: var(--bg-elevated);
+  --color-border: var(--border-default);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-ink-muted: var(--text-secondary);
+  --color-ink-subtle: var(--text-muted);
+  --color-forest: var(--color-accent);
+  --color-forest-hover: var(--color-accent-hover);
+  --color-forest-tint: var(--color-accent-subtle);
+  --color-terracotta: var(--color-impact);
+  --color-terracotta-hover: var(--color-impact-hover);
+  --color-terracotta-tint: var(--color-impact-subtle);
+  --font-serif: var(--font-sans);
 }

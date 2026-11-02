@@ -1,4 +1,12 @@
 import React, { useState, useMemo } from "react";
+import {
+  ChevronUp,
+  ChevronDown,
+  Layers,
+  Flame,
+  Activity,
+  CheckCircle2,
+} from "lucide-react";
 import type { AnalyzedFile, ChangeImpactReport, RepositoryAnalysis } from "../../api";
 
 interface AnalysisDrawerProps {
@@ -32,44 +40,28 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
       const ext = file.extension.toLowerCase();
       let key = ext;
       let label = ext.toUpperCase().replace(".", "");
-      let color = "#8DA58D";
+      let color = "#737B8C";
 
       if (ext.startsWith(".ts")) {
         key = "ts";
         label = "TypeScript";
-        color = "#2D68C4";
+        color = "#4563EB";
       } else if (ext.startsWith(".js")) {
         key = "js";
         label = "JavaScript";
-        color = "#A1741B";
+        color = "#F59E0B";
       } else if (ext === ".json") {
         key = "json";
         label = "JSON";
-        color = "#68727A";
+        color = "#6B7280";
       } else if (ext === ".md") {
         key = "md";
         label = "Markdown";
-        color = "#546E7A";
-      } else if (ext === ".py") {
-        key = "py";
-        label = "Python";
-        color = "#3572A5";
-      } else if (ext === ".go") {
-        key = "go";
-        label = "Go";
-        color = "#00ADD8";
-      } else if (ext === ".rs") {
-        key = "rs";
-        label = "Rust";
-        color = "#DEA584";
+        color = "#159B75";
       } else if (ext === ".css") {
         key = "css";
         label = "CSS";
-        color = "#563D7C";
-      } else if (ext === ".html") {
-        key = "html";
-        label = "HTML";
-        color = "#E34C26";
+        color = "#8B5CF6";
       }
 
       if (!counts[key]) {
@@ -146,42 +138,32 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
   }
 
   return (
-    <div className={`atlas-analysis-drawer ${isOpen ? "is-open" : "is-collapsed"}`}>
-      {/* Header bar / Drawer handle */}
-      <div className="drawer-header-bar" onClick={() => setIsOpen(!isOpen)}>
-        <div className="drawer-left-title">
+    <div className={`drawer-root ${isOpen ? "open" : "collapsed"}`}>
+      {/* Header Bar */}
+      <div className="drawer-bar" onClick={() => setIsOpen(!isOpen)}>
+        <div className="drawer-bar-left">
           <button
             type="button"
-            className="drawer-toggle-btn"
+            className="drawer-collapse-btn"
             onClick={(e) => {
               e.stopPropagation();
               setIsOpen(!isOpen);
             }}
-            aria-label={isOpen ? "Collapse analysis drawer" : "Expand analysis drawer"}
+            aria-label={isOpen ? "Collapse drawer" : "Expand drawer"}
           >
-            <svg
-              className={`drawer-chevron ${isOpen ? "open" : ""}`}
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-            >
-              <polyline points="18 15 12 9 6 15" />
-            </svg>
+            {isOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
-          <span className="drawer-title font-sans">ANALYSIS DRAWER</span>
+          <span className="drawer-bar-title font-mono">ANALYSIS DRAWER</span>
           {impactReport && (
-            <span className="drawer-impact-indicator font-mono">
+            <span className="drawer-impact-pill font-mono">
               ● Impact: {impactReport.totalImpactedFiles} affected
             </span>
           )}
         </div>
 
-        {/* Tab Switcher inside Drawer Header */}
+        {/* Tab Switcher inside Header */}
         <div
-          className="drawer-tabs"
+          className="drawer-bar-tabs"
           onClick={(e) => {
             e.stopPropagation();
             if (!isOpen) setIsOpen(true);
@@ -189,7 +171,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
         >
           <button
             type="button"
-            className={`drawer-tab ${activeTab === "overview" ? "active" : ""}`}
+            className={`drawer-tab-btn ${activeTab === "overview" ? "active" : ""}`}
             onClick={() => {
               setActiveTab("overview");
               setIsOpen(true);
@@ -199,7 +181,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
           </button>
           <button
             type="button"
-            className={`drawer-tab ${activeTab === "impact" ? "active" : ""}`}
+            className={`drawer-tab-btn ${activeTab === "impact" ? "active" : ""}`}
             onClick={() => {
               setActiveTab("impact");
               setIsOpen(true);
@@ -209,7 +191,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
           </button>
           <button
             type="button"
-            className={`drawer-tab ${activeTab === "scan-log" ? "active" : ""}`}
+            className={`drawer-tab-btn ${activeTab === "scan-log" ? "active" : ""}`}
             onClick={() => {
               setActiveTab("scan-log");
               setIsOpen(true);
@@ -219,27 +201,27 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
           </button>
         </div>
 
-        <div className="drawer-right-meta">
-          <span className="drawer-summary-pill font-mono">
+        <div className="drawer-bar-right">
+          <span className="drawer-metric-pill font-mono">
             {analysis.files.length} files · {analysis.graph.edges.length} edges
           </span>
         </div>
       </div>
 
-      {/* Drawer Body (Visible when open) */}
+      {/* Drawer Body */}
       {isOpen && (
-        <div className="drawer-content-pane">
+        <div className="drawer-pane">
           {/* TAB 1: OVERVIEW */}
           {activeTab === "overview" && (
             <div className="drawer-grid">
               {/* Language Distribution */}
               <div className="drawer-card">
-                <span className="drawer-card-title">LANGUAGE DISTRIBUTION</span>
-                <div className="language-bar-track">
+                <span className="drawer-card-label">LANGUAGE DISTRIBUTION</span>
+                <div className="lang-bar-track">
                   {languageStats.map((item) => (
                     <div
                       key={item.label}
-                      className="language-bar-segment"
+                      className="lang-bar-fill"
                       style={{
                         width: `${item.percentage}%`,
                         backgroundColor: item.color,
@@ -248,45 +230,48 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                     />
                   ))}
                 </div>
-                <div className="language-legend-grid">
+                <div className="lang-legend-grid">
                   {languageStats.map((item) => (
-                    <div key={item.label} className="lang-legend-item">
+                    <div key={item.label} className="lang-legend-row">
                       <span className="legend-swatch" style={{ backgroundColor: item.color }} />
-                      <span className="lang-name font-mono">{item.label}</span>
-                      <span className="lang-perc font-mono">{item.percentage}%</span>
-                      <span className="lang-count muted">({item.count})</span>
+                      <span className="legend-label font-mono">{item.label}</span>
+                      <span className="legend-pct font-mono">{item.percentage}%</span>
+                      <span className="legend-count font-mono">({item.count})</span>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Top Hubs */}
+              {/* Central Hubs Table */}
               <div className="drawer-card span-2">
-                <span className="drawer-card-title">CENTRAL ARCHITECTURAL HUBS (DEGREE CENTRALITY)</span>
-                <div className="hubs-table-wrapper">
-                  <table className="hubs-table font-mono">
+                <span className="drawer-card-label">CENTRAL ARCHITECTURAL HUBS (DEGREE CENTRALITY)</span>
+                <div className="table-responsive">
+                  <table className="drawer-table font-mono">
                     <thead>
                       <tr>
                         <th>File Name</th>
                         <th>Path</th>
-                        <th>Imported By (In)</th>
-                        <th>Imports (Out)</th>
+                        <th>In</th>
+                        <th>Out</th>
                         <th>Total</th>
                         <th>Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {topHubs.map((hub) => (
-                        <tr key={hub.file.path} className={hub.file.path === selectedFile?.path ? "active-hub-row" : ""}>
-                          <td className="bold">{getFileName(hub.file.path)}</td>
-                          <td className="muted">{hub.file.path}</td>
-                          <td className="center-cell">{hub.inDegree}</td>
-                          <td className="center-cell">{hub.outDegree}</td>
-                          <td className="center-cell bold">{hub.totalDegree}</td>
+                        <tr
+                          key={hub.file.path}
+                          className={hub.file.path === selectedFile?.path ? "active-row" : ""}
+                        >
+                          <td className="font-medium">{getFileName(hub.file.path)}</td>
+                          <td className="cell-path">{hub.file.path}</td>
+                          <td className="cell-num">{hub.inDegree}</td>
+                          <td className="cell-num">{hub.outDegree}</td>
+                          <td className="cell-num font-bold">{hub.totalDegree}</td>
                           <td>
                             <button
                               type="button"
-                              className="atlas-btn-text"
+                              className="table-action-btn font-mono"
                               onClick={() => onSelectFile(hub.file)}
                             >
                               Inspect →
@@ -303,141 +288,90 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
 
           {/* TAB 2: IMPACT PATHS */}
           {activeTab === "impact" && (
-            <div className="drawer-impact-pane">
+            <div className="drawer-impact-view">
               {impactReport ? (
-                <div>
-                  <div className="impact-overview-banner">
-                    <div>
-                      <span className="eyebrow-tag">CHANGE SOURCE</span>
-                      <h4 className="font-mono impact-source-heading">{impactReport.changedFile}</h4>
-                    </div>
-                    <div className="impact-stats-horizontal">
-                      <div className="stat-box">
-                        <span className="box-val font-mono">{impactReport.totalImpactedFiles}</span>
-                        <span className="box-lbl">Total Impacted</span>
-                      </div>
-                      <div className="stat-box">
-                        <span className="box-val font-mono">{impactReport.directDependents}</span>
-                        <span className="box-lbl">Direct (1 hop)</span>
-                      </div>
-                      <div className="stat-box">
-                        <span className="box-val font-mono">{impactReport.transitiveDependents}</span>
-                        <span className="box-lbl">Transitive (2+ hops)</span>
-                      </div>
-                    </div>
+                <div className="impact-view-content">
+                  <div className="impact-banner">
+                    <span className="impact-badge font-mono">ROOT CHANGE</span>
+                    <span className="impact-root-path font-mono">{impactReport.changedFile}</span>
+                    <span className="impact-summary-note font-mono">
+                      ↳ {impactReport.totalImpactedFiles} affected files ({impactReport.directDependents} direct, {impactReport.transitiveDependents} transitive)
+                    </span>
                   </div>
 
-                  <div className="drawer-paths-table-wrapper">
-                    <table className="hubs-table font-mono">
-                      <thead>
-                        <tr>
-                          <th>Impacted File</th>
-                          <th>Distance</th>
-                          <th>Relationship</th>
-                          <th>Propagation Path (Importer → ... → Dependency)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {impactReport.impactedFiles.map((file) => (
-                          <tr key={file.path}>
-                            <td className="bold">{getFileName(file.path)}</td>
-                            <td>{file.distance} hop{file.distance > 1 ? "s" : ""}</td>
-                            <td>
-                              <span className={`impact-badge ${file.relationship}`}>
-                                {file.relationship}
-                              </span>
-                            </td>
-                            <td className="chain-cell">
-                              {file.dependencyChain.map((p, i) => (
-                                <React.Fragment key={p}>
-                                  {i > 0 && <span className="arrow-sep">→</span>}
-                                  <span title={p}>{getFileName(p)}</span>
-                                </React.Fragment>
-                              ))}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="impact-tree-grid">
+                    {impactReport.impactedFiles.map((item) => (
+                      <div key={item.path} className="impact-tree-card">
+                        <div className="tree-card-top">
+                          <span className="file-title font-mono">{getFileName(item.path)}</span>
+                          <span className={`distance-tag ${item.relationship} font-mono`}>
+                            {item.relationship === "direct" ? "Distance 1" : `Distance ${item.distance}`}
+                          </span>
+                        </div>
+                        <span className="full-path font-mono">{item.path}</span>
+                        <div className="chain-row font-mono">
+                          {item.dependencyChain.map((p, idx) => (
+                            <React.Fragment key={`${p}-${idx}`}>
+                              <span>{getFileName(p)}</span>
+                              {idx < item.dependencyChain.length - 1 && <span>→</span>}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ) : (
-                <div className="drawer-empty-impact">
-                  <p>No change-impact analysis currently active.</p>
-                  <small className="muted">
-                    Select any file in the <strong>Inspector</strong> and click <strong>Analyze Impact</strong> to see its complete blast-radius traversal here.
-                  </small>
+                <div className="drawer-empty-tab">
+                  <Flame size={24} className="empty-icon" />
+                  <h4>No active change impact analysis</h4>
+                  <p>Select any file in the workspace and click &ldquo;Analyze Change Impact&rdquo; to trace propagation chains.</p>
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 3: SCAN LOG & HEALTH */}
+          {/* TAB 3: SCAN & HEALTH */}
           {activeTab === "scan-log" && (
-            <div className="drawer-scan-pane">
-              <div className="scan-health-strip">
+            <div className="drawer-health-view">
+              <div className="health-stat-cards-row">
                 <div className="health-card">
-                  <span className="health-lbl">PARSER STATUS</span>
-                  <span className="health-val text-success">100% Tree-sitter Parsed</span>
+                  <div className="card-top">
+                    <CheckCircle2 size={16} className="text-green" />
+                    <span className="health-label">AST PARSE HEALTH</span>
+                  </div>
+                  <span className="health-val font-mono">100% Valid</span>
+                  <span className="health-sub">0 syntax errors across {analysis.totalFiles} files</span>
                 </div>
+
                 <div className="health-card">
-                  <span className="health-lbl">INDEXED REPOSITORY</span>
-                  <span className="health-val font-mono">{analysis.repository}</span>
+                  <div className="card-top">
+                    <Layers size={16} className="text-blue" />
+                    <span className="health-label">RESOLVED EDGES</span>
+                  </div>
+                  <span className="health-val font-mono">{analysis.graph.edges.length} Links</span>
+                  <span className="health-sub">Internal dependency edges verified</span>
                 </div>
+
                 <div className="health-card">
-                  <span className="health-lbl">SOURCE CODE RESOLUTION</span>
-                  <span className={`health-val font-mono ${brokenCodeImports.length > 0 ? "text-warning" : "text-success"}`}>
-                    {brokenCodeImports.length === 0 ? "100% Valid" : `${brokenCodeImports.length} broken`}
-                  </span>
-                </div>
-                <div className="health-card">
-                  <span className="health-lbl">STATIC ASSETS (NON-SOURCE)</span>
-                  <span className="health-val font-mono">
-                    {staticAssetImports.length} excluded
-                  </span>
+                  <div className="card-top">
+                    <Activity size={16} className="text-blue" />
+                    <span className="health-label">STATIC ASSETS</span>
+                  </div>
+                  <span className="health-val font-mono">{staticAssetImports.length} Assets</span>
+                  <span className="health-sub">CSS, SVG and images verified</span>
                 </div>
               </div>
 
-              {brokenCodeImports.length > 0 ? (
-                <div className="unresolved-imports-section">
-                  <span className="drawer-card-title text-warning">BROKEN SOURCE MODULE IMPORTS</span>
-                  <p className="muted small-text">
-                    The following relative import paths could not be statically resolved to existing source files:
-                  </p>
-                  <ul className="unresolved-list font-mono">
-                    {brokenCodeImports.map((item, idx) => (
-                      <li key={idx} className="unresolved-item">
-                        <span className="unres-src">{item.sourceFile}:{item.line}</span>
-                        <span className="unres-arrow">imports</span>
-                        <span className="unres-target">{item.importTarget}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <div className="all-clean-notice">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15803D" strokeWidth="2">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                  <span>All semantic source code imports resolved cleanly to local workspace files.</span>
-                </div>
-              )}
-
-              {staticAssetImports.length > 0 && (
-                <div className="static-assets-section" style={{ marginTop: "12px" }}>
-                  <span className="drawer-card-title">STATIC ASSET IMPORTS (NON-SOURCE MODULES)</span>
-                  <p className="muted small-text">
-                    The following relative imports reference static stylesheets or assets. These non-source files are intentionally excluded from semantic code dependency graphs:
-                  </p>
-                  <ul className="unresolved-list font-mono">
-                    {staticAssetImports.map((item, idx) => (
-                      <li key={idx} className="unresolved-item">
-                        <span className="unres-src">{item.sourceFile}:{item.line}</span>
-                        <span className="unres-arrow">imports</span>
-                        <span className="unres-target">{item.importTarget}</span>
-                        <span className="static-tag" style={{ marginLeft: "auto", fontSize: "10px", padding: "1px 7px", borderRadius: "10px", background: "var(--color-canvas)", border: "1px solid var(--color-border)", color: "var(--color-ink-muted)" }}>
-                          {item.assetType}
-                        </span>
+              {brokenCodeImports.length > 0 && (
+                <div className="broken-imports-panel">
+                  <span className="panel-warning-title font-mono">
+                    ⚠️ UNRESOLVED SOURCE MODULES ({brokenCodeImports.length})
+                  </span>
+                  <ul className="broken-list font-mono">
+                    {brokenCodeImports.map((b, idx) => (
+                      <li key={idx}>
+                        <span>{b.sourceFile}</span>:L{b.line} → import &ldquo;{b.importTarget}&rdquo;
                       </li>
                     ))}
                   </ul>

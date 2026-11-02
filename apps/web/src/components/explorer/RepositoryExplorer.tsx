@@ -1,4 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
+import {
+  Search,
+  Network,
+  Unplug,
+  Package,
+} from "lucide-react";
 import type { AnalyzedFile, RepositoryAnalysis } from "../../api";
 import { FileTree } from "./FileTree";
 
@@ -16,6 +22,8 @@ interface RepositoryExplorerProps {
   collapsed?: boolean;
 }
 
+export type InsightFilter = "none" | "modules" | "hubs" | "orphans";
+
 export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   repositoryPath,
   onRepositoryPathChange,
@@ -32,6 +40,7 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   const [treeSearch, setTreeSearch] = useState("");
   const [selectedLanguage, setSelectedLanguage] = useState<string>("all");
   const [showTests, setShowTests] = useState(true);
+  const [activeInsight, setActiveInsight] = useState<InsightFilter>("none");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -40,209 +49,238 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
     }
   }
 
-  // Count files by language
-  const languageCounts = React.useMemo(() => {
-    if (!analysis) return { all: 0, ts: 0, js: 0, json: 0, md: 0 };
-    let ts = 0, js = 0, json = 0, md = 0;
-    for (const f of analysis.files) {
-      const ext = f.extension.toLowerCase();
-      if (ext.startsWith(".ts")) ts++;
-      else if (ext.startsWith(".js")) js++;
-      else if (ext === ".json") json++;
-      else if (ext === ".md") md++;
+  // Identify high-coupling hub files (degree >= 3)
+  const highCouplingFiles = useMemo(() => {
+    if (!analysis) return [];
+    const degreeMap = new Map<string, number>();
+    for (const edge of analysis.graph.edges) {
+      degreeMap.set(edge.source, (degreeMap.get(edge.source) || 0) + 1);
+      degreeMap.set(edge.target, (degreeMap.get(edge.target) || 0) + 1);
     }
-    return { all: analysis.files.length, ts, js, json, md };
+    return analysis.files
+      .map((f) => ({ file: f, degree: degreeMap.get(f.path) || 0 }))
+      .filter((item) => item.degree >= 3)
+      .sort((a, b) => b.degree - a.degree);
   }, [analysis]);
 
-  return (
-    <aside className={`atlas-sidebar ${collapsed ? "collapsed" : ""}`}>
-      <div className="sidebar-header">
-        <span className="eyebrow-tag">EXPLORER</span>
-        <h2 className="sidebar-title">Repository rail</h2>
-        <p className="sidebar-description">
-          Inspect source tree, filter modules, and trace structural dependencies.
-        </p>
-      </div>
+  // Identify orphan files (degree === 0)
+  const orphanFiles = useMemo(() => {
+    if (!analysis) return [];
+    const connected = new Set<string>();
+    for (const edge of analysis.graph.edges) {
+      connected.add(edge.source);
+      connected.add(edge.target);
+    }
+    return analysis.files.filter((f) => !connected.has(f.path));
+  }, [analysis]);
 
-      {/* Analysis trigger form */}
-      <form className="analyze-action-card" onSubmit={handleSubmit}>
-        <label htmlFor="repo-input" className="form-label">
-          TARGET REPOSITORY
-        </label>
-        <div className="input-with-button">
+  // Modules / packages groups
+  const modulePackages = useMemo(() => {
+    if (!analysis) return [];
+    const groups = new Map<string, number>();
+    for (const file of analysis.files) {
+      const parts = file.path.split("/");
+      const prefix = parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
+      groups.set(prefix, (groups.get(prefix) || 0) + 1);
+    }
+    return Array.from(groups.entries()).map(([name, count]) => ({ name, count }));
+  }, [analysis]);
+
+  // Files to display based on active insight filter
+  const displayedFiles = useMemo(() => {
+    if (!analysis) return [];
+    if (activeInsight === "hubs") {
+      return highCouplingFiles.map((h) => h.file);
+    }
+    if (activeInsight === "orphans") {
+      return orphanFiles;
+    }
+    return analysis.files;
+  }, [analysis, activeInsight, highCouplingFiles, orphanFiles]);
+
+  return (
+    <aside className={`explorer-root ${collapsed ? "collapsed" : ""}`}>
+      {/* 1. WORKSPACE HEADER */}
+      <div className="explorer-header">
+        <div className="section-eyebrow">
+          <span>WORKSPACE</span>
+          {analysis && (
+            <span className="file-count-badge font-mono">{analysis.totalFiles}</span>
+          )}
+        </div>
+
+        {/* Compact Target Path Form */}
+        <form onSubmit={handleSubmit} className="target-input-row">
           <input
-            id="repo-input"
             type="text"
             value={repositoryPath}
             onChange={(e) => onRepositoryPathChange(e.target.value)}
-            placeholder="e.g. RepoGraph or ."
-            className="repo-text-input font-mono"
+            placeholder="Target path (e.g. .)"
+            className="target-input font-mono"
             disabled={loading}
           />
           <button
             type="submit"
-            className="atlas-btn atlas-btn-primary analyze-submit-btn"
+            className="target-submit-btn"
             disabled={loading || !repositoryPath.trim()}
+            title="Scan target repository"
           >
-            {loading ? (
-              <>
-                <span className="loading-spinner" />
-                <span>Analyzing…</span>
-              </>
-            ) : (
-              <>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <polygon points="5 3 19 12 5 21 5 3" />
-                </svg>
-                <span>Analyze</span>
-              </>
-            )}
+            {loading ? <span className="mini-spinner" /> : "Scan"}
+          </button>
+        </form>
+
+        {error && <div className="target-error-banner font-mono">{error}</div>}
+
+        {/* Tree Search & Filter Toolbar */}
+        <div className="tree-search-bar">
+          <Search size={13} className="tree-search-icon" />
+          <input
+            type="text"
+            value={treeSearch}
+            onChange={(e) => setTreeSearch(e.target.value)}
+            placeholder="Filter files or symbols..."
+            className="tree-search-input font-sans"
+          />
+          {treeSearch && (
+            <button
+              type="button"
+              className="tree-search-clear"
+              onClick={() => setTreeSearch("")}
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        {/* Language & Test filter chips */}
+        <div className="filter-chips-row">
+          <button
+            type="button"
+            className={`filter-chip ${selectedLanguage === "all" ? "active" : ""}`}
+            onClick={() => setSelectedLanguage("all")}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${selectedLanguage === "ts" ? "active" : ""}`}
+            onClick={() => setSelectedLanguage("ts")}
+          >
+            TS
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${selectedLanguage === "js" ? "active" : ""}`}
+            onClick={() => setSelectedLanguage("js")}
+          >
+            JS
+          </button>
+          <button
+            type="button"
+            className={`filter-chip toggle-chip ${showTests ? "active" : ""}`}
+            onClick={() => setShowTests((v) => !v)}
+            title="Toggle unit test and spec files"
+          >
+            Tests
           </button>
         </div>
-      </form>
+      </div>
 
-      {error && (
-        <div className="atlas-alert error-alert">
-          <svg className="alert-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="8" x2="12" y2="12" />
-            <line x1="12" y1="16" x2="12.01" y2="16" />
-          </svg>
-          <div className="alert-content">
-            <div className="alert-title">Analysis Failed</div>
-            <div className="alert-message">{error}</div>
+      {/* 2. FILE TREE SCROLL AREA */}
+      <div className="explorer-tree-area">
+        {analysis ? (
+          <FileTree
+            files={displayedFiles}
+            selectedFile={selectedFile}
+            onSelectFile={onSelectFile}
+            impactedPaths={impactedPaths}
+            changedFilePath={changedFilePath}
+            searchFilter={treeSearch}
+            selectedLanguage={selectedLanguage}
+            showTests={showTests}
+          />
+        ) : (
+          <div className="explorer-loading-state">
+            <span className="mini-spinner-large" />
+            <p>Scanning repository...</p>
           </div>
+        )}
+      </div>
+
+      {/* 3. INSIGHTS SECTION (Raycast/Linear Style) */}
+      <div className="explorer-insights-section">
+        <div className="insights-header">
+          <span className="section-eyebrow">INSIGHTS</span>
+          {activeInsight !== "none" && (
+            <button
+              type="button"
+              className="insights-reset-btn font-mono"
+              onClick={() => setActiveInsight("none")}
+            >
+              Reset
+            </button>
+          )}
         </div>
-      )}
 
-      {analysis && (
-        <div className="explorer-content">
-          {/* Quick Stats Pill Strip */}
-          <div className="explorer-stats-strip">
-            <div className="stat-pill">
-              <span className="pill-number">{analysis.graph.nodes.length}</span>
-              <span className="pill-label">files</span>
+        <div className="insights-nav">
+          {/* Modules Filter */}
+          <button
+            type="button"
+            className={`insight-item-btn ${activeInsight === "modules" ? "active" : ""}`}
+            onClick={() =>
+              setActiveInsight((prev) => (prev === "modules" ? "none" : "modules"))
+            }
+          >
+            <div className="insight-icon">
+              <Package size={14} />
             </div>
-            <div className="stat-pill">
-              <span className="pill-number">{analysis.graph.edges.length}</span>
-              <span className="pill-label">edges</span>
-            </div>
-            <div className="stat-pill">
-              <span className="pill-number">
-                {analysis.files.reduce((acc, f) => acc + f.symbols.length, 0)}
-              </span>
-              <span className="pill-label">symbols</span>
-            </div>
-          </div>
+            <span className="insight-title">Modules</span>
+            <span className="insight-badge font-mono">{modulePackages.length}</span>
+          </button>
 
-          {/* Filter Toolbar */}
-          <div className="explorer-filter-bar">
-            <div className="tree-search-wrapper">
-              <svg className="tree-search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                type="text"
-                value={treeSearch}
-                onChange={(e) => setTreeSearch(e.target.value)}
-                placeholder="Filter files & symbols…"
-                className="tree-search-input"
-              />
-              {treeSearch && (
-                <button
-                  type="button"
-                  className="clear-tree-search"
-                  onClick={() => setTreeSearch("")}
-                  title="Clear filter"
-                >
-                  ×
-                </button>
-              )}
+          {/* High Coupling (Hubs) Filter */}
+          <button
+            type="button"
+            className={`insight-item-btn ${activeInsight === "hubs" ? "active" : ""}`}
+            onClick={() =>
+              setActiveInsight((prev) => (prev === "hubs" ? "none" : "hubs"))
+            }
+          >
+            <div className="insight-icon accent-orange">
+              <Network size={14} />
             </div>
+            <span className="insight-title">High coupling</span>
+            <span className="insight-badge font-mono">{highCouplingFiles.length}</span>
+          </button>
 
-            {/* Language Filter Chips */}
-            <div className="lang-filter-chips">
-              <button
-                type="button"
-                className={`filter-chip ${selectedLanguage === "all" ? "active" : ""}`}
-                onClick={() => setSelectedLanguage("all")}
-              >
-                All ({languageCounts.all})
-              </button>
-              {languageCounts.ts > 0 && (
-                <button
-                  type="button"
-                  className={`filter-chip ${selectedLanguage === "ts" ? "active" : ""}`}
-                  onClick={() => setSelectedLanguage("ts")}
-                >
-                  TS ({languageCounts.ts})
-                </button>
-              )}
-              {languageCounts.js > 0 && (
-                <button
-                  type="button"
-                  className={`filter-chip ${selectedLanguage === "js" ? "active" : ""}`}
-                  onClick={() => setSelectedLanguage("js")}
-                >
-                  JS ({languageCounts.js})
-                </button>
-              )}
-              {languageCounts.json > 0 && (
-                <button
-                  type="button"
-                  className={`filter-chip ${selectedLanguage === "json" ? "active" : ""}`}
-                  onClick={() => setSelectedLanguage("json")}
-                >
-                  JSON ({languageCounts.json})
-                </button>
-              )}
+          {/* Orphan Files Filter */}
+          <button
+            type="button"
+            className={`insight-item-btn ${activeInsight === "orphans" ? "active" : ""}`}
+            onClick={() =>
+              setActiveInsight((prev) => (prev === "orphans" ? "none" : "orphans"))
+            }
+          >
+            <div className="insight-icon">
+              <Unplug size={14} />
             </div>
-
-            {/* Toggle checkboxes */}
-            <div className="explorer-toggle-row">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={showTests}
-                  onChange={(e) => setShowTests(e.target.checked)}
-                />
-                <span>Include test files</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Directory Tree */}
-          <div className="tree-scroll-pane">
-            <FileTree
-              files={analysis.files}
-              selectedFile={selectedFile}
-              onSelectFile={onSelectFile}
-              impactedPaths={impactedPaths}
-              changedFilePath={changedFilePath}
-              searchFilter={treeSearch}
-              selectedLanguage={selectedLanguage}
-              showTests={showTests}
-            />
-          </div>
+            <span className="insight-title">Orphan files</span>
+            <span className="insight-badge font-mono">{orphanFiles.length}</span>
+          </button>
         </div>
-      )}
 
-      {!analysis && !loading && !error && (
-        <div className="explorer-empty-placeholder">
-          <div className="blueprint-icon">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <line x1="3" y1="9" x2="21" y2="9" />
-              <line x1="9" y1="21" x2="9" y2="9" />
-            </svg>
+        {/* Expanded Modules Preview if active */}
+        {activeInsight === "modules" && (
+          <div className="modules-expanded-list">
+            {modulePackages.map((mod) => (
+              <div key={mod.name} className="module-row font-mono">
+                <span className="module-name">{mod.name}</span>
+                <span className="module-count">{mod.count} files</span>
+              </div>
+            ))}
           </div>
-          <h3>Ready to index</h3>
-          <p>
-            Enter a repository path above or click <strong>Analyze</strong> to build the live Code Atlas.
-          </p>
-        </div>
-      )}
+        )}
+      </div>
     </aside>
   );
 };

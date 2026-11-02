@@ -1,4 +1,15 @@
 import React, { useState, useEffect, useRef } from "react";
+import {
+  Search,
+  GitBranch,
+  SlidersHorizontal,
+  FolderTree,
+  HelpCircle,
+  ExternalLink,
+  ChevronDown,
+  Check,
+  RefreshCw,
+} from "lucide-react";
 import type { ApiHealth, RepositoryItem } from "../../api";
 
 interface TopBarProps {
@@ -15,10 +26,13 @@ interface TopBarProps {
     symbols: number;
   } | null;
   onOpenAbout: () => void;
+  onOpenPalette: (mode?: "all" | "files") => void;
   isSidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   isInspectorOpen?: boolean;
   onToggleInspector?: () => void;
+  onRescan?: () => void;
+  loading?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -27,19 +41,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   availableRepos,
   health,
   apiError,
-  searchQuery,
-  onSearchChange,
+  searchQuery: _searchQuery,
+  onSearchChange: _onSearchChange,
   stats,
   onOpenAbout,
+  onOpenPalette,
   isSidebarOpen = true,
   onToggleSidebar,
   isInspectorOpen = true,
   onToggleInspector,
+  onRescan,
+  loading = false,
 }) => {
   const [isRepoDropdownOpen, setIsRepoDropdownOpen] = useState(false);
   const [customRepoInput, setCustomRepoInput] = useState("");
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -52,19 +68,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Global Ctrl+K / Cmd+K listener
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key === "k") {
-        event.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
   function handleCustomRepoSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (customRepoInput.trim()) {
@@ -74,12 +77,15 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   }
 
+  const isConnected = health && !apiError;
+
   return (
-    <header className="atlas-topbar">
+    <header className="topbar-root">
+      {/* LEFT: Brand + Breadcrumb + Repo Switcher */}
       <div className="topbar-left">
-        <a href="/" className="atlas-brand" title="RepoGraph: The Code Atlas">
-          <div className="atlas-brand-mark">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <a href="/" className="brand-link" title="RepoGraph: Precision Code Intelligence">
+          <div className="brand-mark">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="6" cy="6" r="3" />
               <circle cx="18" cy="18" r="3" />
               <line x1="8.5" y1="8.5" x2="15.5" y2="15.5" />
@@ -87,76 +93,76 @@ export const TopBar: React.FC<TopBarProps> = ({
               <line x1="18" y1="9" x2="18" y2="15" />
             </svg>
           </div>
-          <div className="atlas-brand-text">
-            <span className="brand-title">RepoGraph</span>
-            <span className="brand-subtitle">THE CODE ATLAS</span>
-          </div>
+          <span className="brand-name">RepoGraph</span>
         </a>
 
-        <div className="topbar-divider" />
+        <span className="breadcrumb-divider">/</span>
 
-        {/* Repository Switcher */}
-        <div className="repo-switcher-container" ref={dropdownRef}>
+        {/* Repository selector dropdown */}
+        <div className="repo-dropdown-wrapper" ref={dropdownRef}>
           <button
             type="button"
-            className="repo-switcher-button"
-            onClick={() => setIsRepoDropdownOpen(!isRepoDropdownOpen)}
+            className="repo-picker-btn"
+            onClick={() => setIsRepoDropdownOpen((v) => !v)}
             aria-expanded={isRepoDropdownOpen}
+            title="Switch repository or analyze directory"
           >
-            <svg className="repo-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-            </svg>
-            <span className="repo-name font-mono">{currentRepo || "Select repository"}</span>
-            <span className="branch-tag">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <line x1="6" y1="3" x2="6" y2="15" />
-                <circle cx="18" cy="6" r="3" />
-                <circle cx="6" cy="18" r="3" />
-                <path d="M18 9a9 9 0 0 1-9 9" />
-              </svg>
-              main
-            </span>
-            <svg className="chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            <span className="repo-current-name font-mono">{currentRepo}</span>
+            <div className="repo-branch-pill font-mono">
+              <GitBranch size={11} className="branch-icon" />
+              <span>main</span>
+            </div>
+            <div className={`status-indicator ${isConnected ? "online" : "offline"}`} title={isConnected ? "API connected" : apiError || "Connecting..."} />
+            <ChevronDown size={12} className={`chevron-icon ${isRepoDropdownOpen ? "open" : ""}`} />
           </button>
 
           {isRepoDropdownOpen && (
-            <div className="repo-dropdown-menu">
-              <div className="dropdown-header">SWITCH REPOSITORY</div>
-              <div className="dropdown-list">
-                {availableRepos.map((repo) => (
-                  <button
-                    key={repo.id}
-                    type="button"
-                    className={`dropdown-item ${repo.name === currentRepo ? "active" : ""}`}
-                    onClick={() => {
-                      onSelectRepo(repo.name);
-                      setIsRepoDropdownOpen(false);
-                    }}
-                  >
-                    <span className="font-mono">{repo.name}</span>
-                    {repo.name === currentRepo && (
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    )}
-                  </button>
-                ))}
-              </div>
+            <div className="repo-dropdown-panel" role="menu">
+              <div className="dropdown-section-header">WORKSPACE REPOSITORIES</div>
+              <ul className="dropdown-repo-list">
+                {availableRepos.map((r) => {
+                  const isCurrent = r.name === currentRepo || (currentRepo === "RepoGraph" && r.name === "RepoGraph");
+                  return (
+                    <li key={r.id}>
+                      <button
+                        type="button"
+                        className={`dropdown-repo-item ${isCurrent ? "active" : ""}`}
+                        onClick={() => {
+                          onSelectRepo(r.name);
+                          setIsRepoDropdownOpen(false);
+                        }}
+                      >
+                        <div className="repo-item-content">
+                          <span className="repo-item-title font-mono">{r.name}</span>
+                          <span className="repo-item-provider font-mono">
+                            {r.provider || "local"} · {r.defaultBranch || "main"}
+                          </span>
+                        </div>
+                        {isCurrent && <Check size={14} className="active-check-icon" />}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
 
-              <form className="custom-repo-form" onSubmit={handleCustomRepoSubmit}>
-                <div className="dropdown-header">CUSTOM PATH / DIRECTORY</div>
-                <div className="custom-input-row">
+              <div className="dropdown-divider" />
+
+              <form onSubmit={handleCustomRepoSubmit} className="dropdown-form">
+                <label htmlFor="topbar-custom-repo-input" className="dropdown-input-label">
+                  ANALYZE WORKSPACE DIRECTORY
+                </label>
+                <div className="dropdown-input-row">
                   <input
+                    id="topbar-custom-repo-input"
                     type="text"
                     value={customRepoInput}
                     onChange={(e) => setCustomRepoInput(e.target.value)}
-                    placeholder="e.g. RepoGraph or ."
-                    className="font-mono"
+                    placeholder="e.g. . or packages/shared-types"
+                    className="dropdown-input font-mono"
                   />
-                  <button type="submit" className="custom-submit-btn">Load</button>
+                  <button type="submit" className="dropdown-submit-btn" disabled={!customRepoInput.trim()}>
+                    Open
+                  </button>
                 </div>
               </form>
             </div>
@@ -164,109 +170,94 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Global Quick Search */}
+      {/* CENTER: Raycast-Style Command Trigger Bar */}
       <div className="topbar-center">
-        <div className="atlas-global-search">
-          <svg className="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search files, symbols, modules…"
-            className="global-search-input"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              className="clear-search-btn"
-              onClick={() => onSearchChange("")}
-              title="Clear search"
-            >
-              ×
-            </button>
-          ) : (
-            <kbd className="search-shortcut">⌘K</kbd>
-          )}
-        </div>
+        <button
+          type="button"
+          className="search-trigger-bar"
+          onClick={() => onOpenPalette("all")}
+          title="Open Command Palette (⌘K or Ctrl+K)"
+        >
+          <Search size={14} className="search-trigger-icon" />
+          <span className="search-trigger-placeholder">Search files, symbols, commands...</span>
+          <div className="search-trigger-kbd font-mono">
+            <span className="kbd-symbol">⌘</span>
+            <span>K</span>
+          </div>
+        </button>
       </div>
 
-      {/* Right Status Badges */}
+      {/* RIGHT: Stats Pill + Controls + Panels */}
       <div className="topbar-right">
         {stats && (
-          <div className="atlas-stats-badge" title="Analyzed repository scale">
-            <span className="stat-item">
-              <strong>{stats.files}</strong> files
-            </span>
-            <span className="stat-separator">·</span>
-            <span className="stat-item">
-              <strong>{stats.edges}</strong> deps
-            </span>
-            <span className="stat-separator">·</span>
-            <span className="stat-item">
-              <strong>{stats.symbols}</strong> symbols
-            </span>
+          <div className="stats-pill font-mono" title={`${stats.files} source files, ${stats.edges} dependency relationships, ${stats.symbols} AST symbols`}>
+            <span className="stat-value">{stats.files}</span>
+            <span className="stat-unit">files</span>
+            <span className="stat-sep">·</span>
+            <span className="stat-value">{stats.edges}</span>
+            <span className="stat-unit">edges</span>
           </div>
         )}
 
-        <div className="connection-pill" title={health ? "Backend API connected and responsive" : apiError || "Connecting..."}>
-          <span
-            className={`status-indicator-dot ${
-              health ? "online" : apiError ? "offline" : "pending"
-            }`}
-          />
-          <span className="status-label">
-            {health ? "Connected" : apiError ? "Offline" : "Connecting"}
-          </span>
-        </div>
+        {onRescan && (
+          <button
+            type="button"
+            className="icon-action-btn"
+            onClick={onRescan}
+            disabled={loading}
+            title="Re-scan and re-index repository"
+          >
+            <RefreshCw size={14} className={loading ? "spin" : ""} />
+          </button>
+        )}
 
-        <div className="panel-toggle-group">
-          {onToggleSidebar && (
-            <button
-              type="button"
-              className={`atlas-icon-btn ${isSidebarOpen ? "active" : ""}`}
-              onClick={onToggleSidebar}
-              title={isSidebarOpen ? "Collapse Explorer (Alt+1)" : "Expand Explorer (Alt+1)"}
-              aria-label="Toggle explorer panel"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-              </svg>
-            </button>
-          )}
+        <div className="topbar-vertical-divider" />
 
-          {onToggleInspector && (
-            <button
-              type="button"
-              className={`atlas-icon-btn ${isInspectorOpen ? "active" : ""}`}
-              onClick={onToggleInspector}
-              title={isInspectorOpen ? "Collapse Inspector (Alt+2)" : "Expand Inspector (Alt+2)"}
-              aria-label="Toggle inspector panel"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <line x1="15" y1="3" x2="15" y2="21" />
-              </svg>
-            </button>
-          )}
-        </div>
+        {/* Panel Toggles */}
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className={`panel-toggle-btn ${isSidebarOpen ? "active" : ""}`}
+            onClick={onToggleSidebar}
+            title="Toggle File Explorer (Alt+1)"
+          >
+            <FolderTree size={14} />
+          </button>
+        )}
 
+        {onToggleInspector && (
+          <button
+            type="button"
+            className={`panel-toggle-btn ${isInspectorOpen ? "active" : ""}`}
+            onClick={onToggleInspector}
+            title="Toggle Details Inspector (Alt+2)"
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+        )}
+
+        <div className="topbar-vertical-divider" />
+
+        {/* Architecture & About Modal */}
         <button
           type="button"
-          className="atlas-icon-btn"
+          className="icon-action-btn"
           onClick={onOpenAbout}
-          title="About RepoGraph: The Code Atlas"
+          title="RepoGraph documentation & architecture"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="16" x2="12" y2="12" />
-            <line x1="12" y1="8" x2="12.01" y2="8" />
-          </svg>
+          <HelpCircle size={14} />
         </button>
+
+        {/* GitHub link */}
+        <a
+          href="https://github.com/rk0802p/RepoGraph"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="icon-action-btn"
+          title="View GitHub repository"
+        >
+          <ExternalLink size={14} />
+        </a>
       </div>
     </header>
   );

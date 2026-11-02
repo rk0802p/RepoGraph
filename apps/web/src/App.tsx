@@ -17,6 +17,7 @@ import { RepositoryExplorer } from "./components/explorer/RepositoryExplorer";
 import { DependencyAtlas } from "./components/graph/DependencyAtlas";
 import { InspectorPanel } from "./components/inspector/InspectorPanel";
 import { AnalysisDrawer } from "./components/drawer/AnalysisDrawer";
+import { CommandPalette } from "./components/palette/CommandPalette";
 import "./App.css";
 
 export function App() {
@@ -38,22 +39,54 @@ export function App() {
   // Global search & modal state
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isSourceModalOpen, setIsSourceModalOpen] = useState(false);
+
+  // Raycast Command Palette state
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<"all" | "files">("all");
+
+  // Graph layout & fit triggers
+  const [activeLayout, setActiveLayout] = useState<"dagre" | "concentric" | "cose">("dagre");
+  const [fitTrigger, setFitTrigger] = useState(0);
 
   // Panel visibility state
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
 
-  // Keyboard shortcut listener for panel toggling (Alt+1 / Alt+2)
+  // Global keyboard shortcut listeners (⌘K, ⌘P, Alt+1, Alt+2)
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      // ⌘K / Ctrl+K -> Command Palette (All commands)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteMode("all");
+        setIsPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // ⌘P / Ctrl+P -> Command Palette (Quick file switcher)
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setPaletteMode("files");
+        setIsPaletteOpen(true);
+        return;
+      }
+
+      // Alt+1 -> Toggle Repository Explorer sidebar
       if (e.altKey && e.key === "1") {
         e.preventDefault();
         setIsSidebarOpen((v) => !v);
-      } else if (e.altKey && e.key === "2") {
+        return;
+      }
+
+      // Alt+2 -> Toggle Inspector sidebar
+      if (e.altKey && e.key === "2") {
         e.preventDefault();
         setIsInspectorOpen((v) => !v);
+        return;
       }
     }
+
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
@@ -195,7 +228,7 @@ export function App() {
 
   return (
     <main className="atlas-app-shell">
-      {/* Top Header */}
+      {/* Precision Top Navigation Bar (Linear / Vercel Aesthetic) */}
       <TopBar
         currentRepo={repositoryPath}
         onSelectRepo={handleSelectRepo}
@@ -206,10 +239,16 @@ export function App() {
         onSearchChange={setGlobalSearchQuery}
         stats={repositoryStats}
         onOpenAbout={() => setIsAboutOpen(true)}
+        onOpenPalette={(mode) => {
+          setPaletteMode(mode || "all");
+          setIsPaletteOpen(true);
+        }}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
         isInspectorOpen={isInspectorOpen}
         onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+        onRescan={() => performAnalysis(repositoryPath)}
+        loading={loading}
       />
 
       {/* 3-Panel Main Workspace */}
@@ -240,6 +279,9 @@ export function App() {
           onClearImpact={clearImpactState}
           loading={loading}
           globalSearchQuery={globalSearchQuery}
+          activeLayout={activeLayout}
+          onLayoutChange={setActiveLayout}
+          fitTrigger={fitTrigger}
         />
 
         {/* Right Panel: File and Symbol Inspector */}
@@ -253,6 +295,8 @@ export function App() {
           onAnalyzeImpact={handleAnalyzeImpact}
           onInspectImpactedFile={handleInspectImpactedFile}
           collapsed={!isInspectorOpen}
+          isSourceModalOpen={isSourceModalOpen}
+          onToggleSourceModal={setIsSourceModalOpen}
         />
       </div>
 
@@ -262,6 +306,43 @@ export function App() {
         impactReport={impactReport}
         selectedFile={selectedFile}
         onSelectFile={handleSelectFile}
+      />
+
+      {/* Raycast-style Command Palette Overlay */}
+      <CommandPalette
+        isOpen={isPaletteOpen}
+        onClose={() => setIsPaletteOpen(false)}
+        analysis={analysis}
+        selectedFile={selectedFile}
+        onSelectFile={(f) => {
+          handleSelectFile(f);
+          setIsPaletteOpen(false);
+        }}
+        onAnalyzeImpact={() => {
+          setIsPaletteOpen(false);
+          handleAnalyzeImpact();
+        }}
+        onSelectLayout={(layout) => {
+          setActiveLayout(layout);
+          setIsPaletteOpen(false);
+        }}
+        onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
+        onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+        onFitGraph={() => {
+          setFitTrigger((n) => n + 1);
+          setIsPaletteOpen(false);
+        }}
+        onOpenSourceModal={() => {
+          if (selectedFile) {
+            setIsSourceModalOpen(true);
+          }
+          setIsPaletteOpen(false);
+        }}
+        onOpenAbout={() => {
+          setIsAboutOpen(true);
+          setIsPaletteOpen(false);
+        }}
+        initialMode={paletteMode}
       />
 
       {/* About & Architectural Guide Modal */}

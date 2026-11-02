@@ -1,6 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import cytoscape, { type Core, type LayoutOptions } from "cytoscape";
 import dagre from "cytoscape-dagre";
+import {
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  RotateCcw,
+  X,
+  Compass,
+} from "lucide-react";
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
 
 cytoscape.use(dagre);
@@ -15,6 +23,9 @@ interface DependencyAtlasProps {
   onClearImpact: () => void;
   loading: boolean;
   globalSearchQuery?: string;
+  activeLayout?: "dagre" | "concentric" | "cose";
+  onLayoutChange?: (layout: "dagre" | "concentric" | "cose") => void;
+  fitTrigger?: number;
 }
 
 export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
@@ -27,12 +38,30 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   onClearImpact,
   loading,
   globalSearchQuery = "",
+  activeLayout,
+  onLayoutChange,
+  fitTrigger,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
-  const [layoutName, setLayoutName] = useState<"dagre" | "concentric" | "cose">("dagre");
+  const [layoutName, setLayoutName] = useState<"dagre" | "concentric" | "cose">(activeLayout || "dagre");
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
   const [zoomLevel, setZoomLevel] = useState(100);
+
+  // Sync external activeLayout if provided
+  useEffect(() => {
+    if (activeLayout && activeLayout !== layoutName) {
+      setLayoutName(activeLayout);
+    }
+  }, [activeLayout]);
+
+  // Trigger fit when fitTrigger updates
+  useEffect(() => {
+    if (fitTrigger && cyRef.current) {
+      cyRef.current.fit(undefined, 40);
+      setZoomLevel(Math.round(cyRef.current.zoom() * 100));
+    }
+  }, [fitTrigger]);
 
   // Layout configurations
   const getLayoutConfig = (name: "dagre" | "concentric" | "cose"): LayoutOptions => {
@@ -43,7 +72,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           rankDir: "TB",
           ranker: "network-simplex",
           acyclicer: "greedy",
-          nodeSep: 40,
+          nodeSep: 45,
           edgeSep: 25,
           rankSep: 75,
           spacingFactor: 1.05,
@@ -75,7 +104,6 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   };
 
-  // Node label formatter
   const getFileBaseName = (path: string) => path.split("/").pop() ?? path;
 
   // Initialize and update Cytoscape graph
@@ -91,10 +119,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         const symbolCount = fileObj?.symbols.length ?? 0;
         const baseName = getFileBaseName(node.path);
         const ext = node.extension.toLowerCase();
-        let langColor = "#2D68C4"; // TS default
-        if (ext.startsWith(".js")) langColor = "#A1741B";
-        else if (ext === ".json") langColor = "#68727A";
-        else if (ext === ".md") langColor = "#546E7A";
+        let langColor = "#3178C6"; // TS default
+        if (ext.startsWith(".js")) langColor = "#D97706";
+        else if (ext === ".json") langColor = "#6B7280";
+        else if (ext === ".md") langColor = "#0D9488";
+        else if (ext === ".css") langColor = "#8B5CF6";
 
         return {
           data: {
@@ -132,40 +161,40 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           style: {
             shape: "round-rectangle",
             label: "data(label)",
-            color: "#182019",
+            color: "#17191F",
             "font-size": 11,
-            "font-family": "Plus Jakarta Sans, -apple-system, sans-serif",
-            "font-weight": 600,
+            "font-family": "Geist, Inter, -apple-system, sans-serif",
+            "font-weight": 500,
             "text-valign": "center",
             "text-halign": "center",
             "text-wrap": "ellipsis",
             "text-max-width": "120px",
             "background-color": "#FFFFFF",
-            width: 136,
-            height: 38,
+            width: 140,
+            height: 36,
             "border-width": 1.5,
-            "border-color": "#DCD9CE",
+            "border-color": "#E5E7EB",
             "overlay-opacity": 0,
-            "min-zoomed-font-size": 6,
+            "min-zoomed-font-size": 8,
           },
         },
         {
           selector: "node:selected",
           style: {
-            "background-color": "#EBF3EF",
-            "border-color": "#175B45",
-            "border-width": 2.5,
-            color: "#175B45",
-            "font-weight": 700,
+            "background-color": "#EDF1FF",
+            "border-color": "#4563EB",
+            "border-width": 2,
+            color: "#4563EB",
+            "font-weight": 600,
             "z-index": 10,
           },
         },
         {
           selector: "node.neighbor-connected",
           style: {
-            "border-color": "#175B45",
-            "border-width": 2,
-            "background-color": "#F3F7F4",
+            "border-color": "#4563EB",
+            "border-width": 1.5,
+            "background-color": "#F4F7FF",
             "z-index": 5,
           },
         },
@@ -179,13 +208,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         {
           selector: "node.impact-changed",
           style: {
-            "background-color": "#FEF1EB",
-            "border-color": "#E66A3C",
-            "border-width": 3,
+            "background-color": "#FDF1EB",
+            "border-color": "#E87942",
+            "border-width": 2.5,
             width: 148,
-            height: 42,
-            color: "#BD4A20",
-            "font-weight": 700,
+            height: 40,
+            color: "#E87942",
+            "font-weight": 600,
             opacity: 1,
             "text-opacity": 1,
             "z-index": 20,
@@ -195,10 +224,10 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           selector: "node.impact-direct",
           style: {
             "background-color": "#FFF5EE",
-            "border-color": "#E66A3C",
-            "border-width": 2.5,
-            color: "#C2410C",
-            "font-weight": 600,
+            "border-color": "#E87942",
+            "border-width": 2,
+            color: "#E87942",
+            "font-weight": 500,
             opacity: 1,
             "text-opacity": 1,
             "z-index": 15,
@@ -207,9 +236,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         {
           selector: "node.impact-transitive",
           style: {
-            "background-color": "#FFFBF7",
+            "background-color": "#FAFAFA",
             "border-color": "#FB923C",
-            "border-width": 2,
+            "border-width": 1.5,
             color: "#EA580C",
             opacity: 1,
             "text-opacity": 1,
@@ -220,12 +249,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           selector: "edge",
           style: {
             width: 1.5,
-            "line-color": "#9BA39B",
-            "target-arrow-color": "#8DA58D",
+            "line-color": "#E5E7EB",
+            "target-arrow-color": "#9BA3B1",
             "target-arrow-shape": "triangle",
             "curve-style": "bezier",
             "arrow-scale": 0.85,
-            opacity: 0.75,
+            opacity: 0.85,
             "line-cap": "round",
           },
         },
@@ -234,26 +263,26 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           style: {
             "line-style": "dashed",
             "line-dash-pattern": [6, 3],
-            width: 2,
-            "line-color": "#175B45",
-            "target-arrow-color": "#175B45",
+            width: 1.75,
+            "line-color": "#4563EB",
+            "target-arrow-color": "#4563EB",
           },
         },
         {
           selector: "edge:selected",
           style: {
-            "line-color": "#175B45",
-            "target-arrow-color": "#175B45",
-            width: 2.5,
+            "line-color": "#4563EB",
+            "target-arrow-color": "#4563EB",
+            width: 2,
             opacity: 1,
           },
         },
         {
           selector: "edge.edge-connected",
           style: {
-            "line-color": "#175B45",
-            "target-arrow-color": "#175B45",
-            width: 2.5,
+            "line-color": "#4563EB",
+            "target-arrow-color": "#4563EB",
+            width: 2,
             opacity: 1,
           },
         },
@@ -266,11 +295,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         {
           selector: "edge.impact-path",
           style: {
-            "line-color": "#E66A3C",
-            "target-arrow-color": "#E66A3C",
-            width: 3.5,
+            "line-color": "#E87942",
+            "target-arrow-color": "#E87942",
+            width: 2.5,
             opacity: 1,
-            "arrow-scale": 1.25,
+            "arrow-scale": 1.1,
             "z-index": 15,
           },
         },
@@ -315,7 +344,6 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       if (!cy.destroyed()) {
         cy.resize();
         cy.fit(cy.elements(), 35);
-        // If whole-graph fit is zoomed out too far, frame comfortably so node cards are readable
         if (cy.zoom() < 0.32) {
           cy.zoom(0.42);
           cy.center();
@@ -341,7 +369,6 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     const allNodes = cy.nodes();
     const allEdges = cy.edges();
 
-    // Reset classes
     allNodes.removeClass("dimmed impact-changed impact-direct impact-transitive neighbor-connected");
     allEdges.removeClass("dimmed impact-path edge-connected");
 
@@ -367,7 +394,6 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       }
 
-      // Highlight edges in dependency chains
       const pathEdgeKeys = new Set<string>();
       for (const item of impactReport.impactedFiles) {
         const chain = item.dependencyChain;
@@ -387,8 +413,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       });
 
-      // Frame the active impact cluster with generous padding to prevent edge clipping
-      const impactCluster = cy.elements('.impact-changed, .impact-direct, .impact-transitive');
+      const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
         cy.animate(
           {
@@ -402,7 +427,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       return;
     }
 
-    // Case 2: Selected File (Connected Neighbors Highlighting)
+    // Case 2: Selected File
     if (selectedFile) {
       const selectedNode = cy.getElementById(selectedFile.path);
       if (selectedNode.length > 0) {
@@ -420,7 +445,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   }, [impactReport, selectedFile]);
 
-  // Synchronize with external selectedFile change (frame cluster with generous padding)
+  // Synchronize with external selectedFile change
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || cy.destroyed() || !selectedFile) return;
@@ -463,7 +488,6 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   }, [activeSearch]);
 
-  // Graph control actions
   function handleFit() {
     const cy = cyRef.current;
     if (!cy) return;
@@ -476,7 +500,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       }
     }
     if (impactReport) {
-      const impactCluster = cy.elements('.impact-changed, .impact-direct, .impact-transitive');
+      const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
         cy.animate({ fit: { eles: impactCluster, padding: 80 }, duration: 300 });
         return;
@@ -515,23 +539,23 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   return (
     <section className="atlas-graph-workspace">
-      {/* Top Editorial Graph Header & Toolbar */}
+      {/* Precision Header */}
       <div className="atlas-graph-header">
         <div className="graph-title-block">
-          <span className="eyebrow-tag">DEPENDENCY MAP</span>
-          <h1 className="atlas-editorial-title font-serif">
-            See how your code connects.
-          </h1>
-          <p className="graph-subtitle">
-            {graphData
-              ? `Interactive dependency atlas for ${repositoryName} · ${graphData.nodes.length} source files · ${graphData.edges.length} directed relationships`
-              : "Waiting for repository analysis"}
-          </p>
+          <span className="section-eyebrow">ARCHITECTURE / GRAPH</span>
+          <div className="title-row">
+            <h1 className="graph-title font-sans">Dependency Atlas</h1>
+            {graphData && (
+              <span className="graph-metrics-tag font-mono">
+                {graphData.nodes.length} files · {graphData.edges.length} edges · {zoomLevel}% zoom
+              </span>
+            )}
+          </div>
         </div>
 
         {graphData && (
           <div className="graph-toolbar-actions">
-            {/* View Mode Selector */}
+            {/* View Mode Tabs */}
             <div className="view-mode-tabs">
               <button
                 type="button"
@@ -544,7 +568,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                 type="button"
                 className={`mode-tab ${viewMode === "symbols" ? "active" : ""}`}
                 onClick={() => setViewMode("symbols")}
-                title="Focus files with exported symbols"
+                title="Focus nodes with extracted symbols"
               >
                 Symbols
               </button>
@@ -562,8 +586,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
             <div className="layout-select-wrapper">
               <select
                 value={layoutName}
-                onChange={(e) => setLayoutName(e.target.value as "dagre" | "concentric" | "cose")}
-                className="layout-select"
+                onChange={(e) => {
+                  const val = e.target.value as "dagre" | "concentric" | "cose";
+                  setLayoutName(val);
+                  onLayoutChange?.(val);
+                }}
+                className="layout-select font-sans"
                 title="Change graph layout algorithm"
               >
                 <option value="dagre">Hierarchical (Dagre)</option>
@@ -572,33 +600,37 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
               </select>
             </div>
 
-            {/* Clear Highlights button */}
+            {/* Clear Impact button */}
             {impactReport && (
               <button
                 type="button"
-                className="atlas-btn atlas-btn-impact-clear"
+                className="clear-impact-btn"
                 onClick={onClearImpact}
+                title="Clear impact propagation paths"
               >
-                Clear Highlights
+                <X size={13} />
+                <span>Clear Impact</span>
               </button>
             )}
 
             <button
               type="button"
-              className="atlas-btn atlas-btn-secondary"
+              className="action-pill-btn"
               onClick={handleResetLayout}
-              title="Re-run layout calculation"
+              title="Re-run layout"
             >
-              Rearrange
+              <RotateCcw size={13} />
+              <span>Rearrange</span>
             </button>
 
             <button
               type="button"
-              className="atlas-btn atlas-btn-secondary"
+              className="action-pill-btn"
               onClick={handleFit}
               title="Fit map to viewport"
             >
-              Fit Map
+              <Maximize2 size={13} />
+              <span>Fit Map</span>
             </button>
           </div>
         )}
@@ -611,15 +643,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         {/* Empty State */}
         {!graphData && !loading && (
           <div className="atlas-empty-canvas">
-            <div className="empty-atlas-compass">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-              </svg>
+            <div className="empty-compass-icon">
+              <Compass size={36} strokeWidth={1.5} />
             </div>
-            <h2 className="empty-title font-serif">Your codebase, mapped as an atlas.</h2>
+            <h2 className="empty-title">Understand your codebase. Visually.</h2>
             <p className="empty-description">
-              Select a repository from the top rail or enter a local folder path, then click <strong>Analyze</strong> to explore AST symbols, dependency chains, and change impact.
+              Select a repository or enter a directory path, then click <strong>Analyze</strong> to explore AST symbols, dependencies, and change impact.
             </p>
           </div>
         )}
@@ -628,69 +657,76 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         {loading && (
           <div className="atlas-loading-overlay">
             <div className="loading-card">
-              <span className="atlas-spinner-large" />
+              <span className="loading-pulse-spinner" />
               <h3>Analyzing repository structure…</h3>
-              <p>Scanning files, parsing AST symbols, and building dependency graph.</p>
+              <p className="font-mono">Extracting Tree-sitter AST symbols & resolving imports</p>
             </div>
           </div>
         )}
 
-        {/* Floating Zoom Controls */}
+        {/* Floating Zoom & Fit Controls (Linear/Raycast Style) */}
         {graphData && (
-          <div className="atlas-floating-zoom-controls">
-            <button type="button" className="zoom-btn" onClick={handleZoomIn} title="Zoom in">
-              +
-            </button>
-            <span className="zoom-level-indicator font-mono">{zoomLevel}%</span>
-            <button type="button" className="zoom-btn" onClick={handleZoomOut} title="Zoom out">
-              −
-            </button>
-            <button type="button" className="zoom-btn fit-btn" onClick={handleFit} title="Fit to screen">
-              ⛶
-            </button>
+          <div className="floating-controls-cluster">
+            <div className="floating-zoom-bar">
+              <button type="button" className="zoom-btn" onClick={handleZoomOut} title="Zoom out">
+                <ZoomOut size={14} />
+              </button>
+              <span className="zoom-value font-mono">{zoomLevel}%</span>
+              <button type="button" className="zoom-btn" onClick={handleZoomIn} title="Zoom in">
+                <ZoomIn size={14} />
+              </button>
+              <button type="button" className="zoom-btn fit" onClick={handleFit} title="Fit to view">
+                <Maximize2 size={13} />
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Floating Interactive Legend */}
+        {/* Floating Minimal Legend */}
         {graphData && (
-          <div className="atlas-floating-legend">
-            <div className="legend-items">
-              <span className="legend-chip">
-                <span className="legend-dot normal" /> Source Node
+          <div className="floating-legend">
+            <div className="legend-pills-row">
+              <span className="legend-item">
+                <span className="legend-swatch normal" /> Source
               </span>
-              <span className="legend-chip">
-                <span className="legend-dot selected-dot" /> Selected
+              <span className="legend-item">
+                <span className="legend-swatch selected" /> Selected
               </span>
-              <span className="legend-chip">
-                <span className="legend-dot impact-root" /> Root Change
-              </span>
-              <span className="legend-chip">
-                <span className="legend-dot impact-dep" /> Dependent
-              </span>
-              <span className="legend-chip">
-                <span className="legend-arrow default-edge">→</span> Import
+              <span className="legend-item">
+                <span className="legend-swatch cross-pkg" /> Workspace Pkg
               </span>
               {impactReport && (
-                <span className="legend-chip">
-                  <span className="legend-arrow impact-edge">⇢</span> Impact Path
-                </span>
+                <>
+                  <span className="legend-item">
+                    <span className="legend-swatch impact-root" /> Root Change
+                  </span>
+                  <span className="legend-item">
+                    <span className="legend-swatch impact-dep" /> Dependent
+                  </span>
+                </>
               )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Canvas Status Footer */}
-      <footer className="atlas-graph-footer">
+      {/* Footer Status Bar */}
+      <footer className="atlas-graph-footer font-mono">
         <div className="footer-left">
-          <span>
-            {graphData
-              ? `${graphData.nodes.length} files · ${graphData.edges.length} edges · Layout: ${layoutName}`
-              : "Awaiting analysis"}
-          </span>
+          <span>{repositoryName}</span>
+          <span className="footer-sep">/</span>
+          <span>{layoutName}</span>
+          {graphData && (
+            <>
+              <span className="footer-sep">/</span>
+              <span>{graphData.nodes.length} files</span>
+              <span className="footer-sep">·</span>
+              <span>{graphData.edges.length} edges</span>
+            </>
+          )}
         </div>
         <div className="footer-right">
-          <span className="hint-text">Scroll to zoom · Drag to pan · Click node to inspect details</span>
+          <span>Scroll to zoom · Drag to pan · Click node to inspect</span>
         </div>
       </footer>
     </section>
