@@ -45,23 +45,23 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
       if (ext.startsWith(".ts")) {
         key = "ts";
         label = "TypeScript";
-        color = "#4563EB";
+        color = "#526BE8";
       } else if (ext.startsWith(".js")) {
         key = "js";
         label = "JavaScript";
-        color = "#F59E0B";
+        color = "#D99037";
       } else if (ext === ".json") {
         key = "json";
         label = "JSON";
-        color = "#6B7280";
+        color = "#929AA8";
       } else if (ext === ".md") {
         key = "md";
         label = "Markdown";
-        color = "#159B75";
+        color = "#269B79";
       } else if (ext === ".css") {
         key = "css";
         label = "CSS";
-        color = "#8B5CF6";
+        color = "#8973D5";
       }
 
       if (!counts[key]) {
@@ -98,7 +98,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
         totalDegree: (inDegrees.get(f.path) || 0) + (outDegrees.get(f.path) || 0),
       }))
       .sort((a, b) => b.totalDegree - a.totalDegree)
-      .slice(0, 6);
+      .slice(0, 10);
   }, [analysis]);
 
   // Categorize unresolved imports: broken source modules vs static non-source assets
@@ -261,7 +261,8 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                       {topHubs.map((hub) => (
                         <tr
                           key={hub.file.path}
-                          className={hub.file.path === selectedFile?.path ? "active-row" : ""}
+                          className={`hub-row-clickable ${hub.file.path === selectedFile?.path ? "active-row" : ""}`}
+                          onClick={() => onSelectFile(hub.file)}
                         >
                           <td className="font-medium">{getFileName(hub.file.path)}</td>
                           <td className="cell-path">{hub.file.path}</td>
@@ -272,7 +273,10 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                             <button
                               type="button"
                               className="table-action-btn font-mono"
-                              onClick={() => onSelectFile(hub.file)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectFile(hub.file);
+                              }}
                             >
                               Inspect →
                             </button>

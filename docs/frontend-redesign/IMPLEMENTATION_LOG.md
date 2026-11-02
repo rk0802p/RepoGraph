@@ -68,7 +68,7 @@
 | **Checkpoint 1** | Phase 1 | 1440 × 900 | `checkpoint_01_shell_grid.png` | 56px TopBar, 3-panel CSS grid layout, panel toggles | **Captured** |
 | **Checkpoint 2** | Phase 2 | 1440 × 900 | `checkpoint_02_explorer_tree.png` | 264px Explorer, 28px tree rows, live counts, search filter | **Captured** |
 | **Checkpoint 3** | Phase 3 | 1440 × 900 | `checkpoint_03_dependency_atlas.png` | Decoupled Cytoscape, 110–150px cards, 20px grid, zoom bar | **Captured** |
-| **Checkpoint 4** | Phase 4 | 1440 × 900 | `checkpoint_04_inspector_drawer.png` | 2-col metric grid, symbol groups, responsive drawer clamp | *Queued* |
+| **Checkpoint 4** | Phase 4 | 1440 × 900 | `checkpoint_04_inspector_drawer.png` | 2-col metric grid, symbol groups, responsive drawer clamp | **Captured** |
 | **Checkpoint 5** | Phase 5 | 1440 × 900 | `checkpoint_05_impact_workflow.png` | Observed impact traversal, layered root/dependent styling | *Queued* |
 | **Checkpoint 6** | Phase 6 | 1440 × 900 | `checkpoint_06_final_release.png` | Command palette registry, responsive polish, final release | *Queued* |
 
@@ -144,3 +144,45 @@
   - `qa-artifacts/checkpoint_03_node_selection.png` (162,921 bytes)
   - `qa-artifacts/checkpoint_03_layout_concentric.png` (216,378 bytes)
 - **Gate Status**: **PHASE 3 COMPLETE — PROCEEDING TO PHASE 4**
+
+---
+
+## 7. Phase 4 Verification & Gate Log
+
+- **Audit Date**: November 2026
+- **Test Suite**: 76/76 passing (71 API/shared tests + 5 Web helper tests)
+- **Production Build**: Succeeded (`tsc -b && vite build` clean, 0 errors)
+- **Inspector Geometry**: Exactly 328px default width (`var(--inspector-width)`), collapsible to 0px via `Alt + 2`.
+- **Distinct 2-Column Metrics Grid**:
+  - `IMPORTS`: Total AST import declarations (`selectedFile.imports.length`).
+  - `DEPENDENCIES`: Successfully resolved outgoing repository/monorepo file dependencies (`selectedFile.dependencies.length`).
+  - `DEPENDENTS`: Verified incoming file relationships (`edge.target === file.path`).
+  - `TOTAL CENTRALITY`: Sum of in-degree + out-degree (`dependencies + dependents`).
+- **AST Symbol Grouping**:
+  - Grouped by kind: Functions & Methods, Classes, Interfaces & Types, Variables & Constants.
+  - Section headers with category counts (e.g., `Functions & Methods (1)`, `Interfaces & Types (1)`).
+  - Symbol kind badges (`func`, `iface`, `class`, `var`) with subtle semantic color treatments.
+  - Interactive line citations (`L${startLine}–${endLine}`) trigger the Source Viewer Modal.
+- **Analysis Drawer Geometry & Sizing**:
+  - Collapsed height: Exactly 40px (`var(--drawer-collapsed-height)`).
+  - Expanded height: `271px` (responsive clamp `clamp(240px, 35vh, 420px)`).
+  - Smooth 180ms ease height transition with `--shadow-drawer` elevation.
+- **Language Distribution**:
+  - Multi-segment progress bar with Soft Precision color tokens:
+    - TypeScript: `#526BE8`
+    - JavaScript: `#D99037`
+    - JSON: `#929AA8`
+    - Markdown: `#269B79`
+    - CSS: `#8973D5`
+  - Legend grid displaying name, percentage, and file count.
+- **Central Architectural Hubs Table**:
+  - Ranked by Degree Centrality with In, Out, Total columns and sticky headers.
+  - Interactive rows and "Inspect →" action buttons selecting file in canvas and inspector.
+  - Highlighted active row when hub matches selected file.
+- **Scan & Health View**:
+  - Verified 3 status cards: AST Parse Health (100% Valid, 0 syntax errors across 46 files), Resolved Edges (91 Links), Static Assets (2 Assets).
+- **Artifacts Saved**:
+  - `qa-artifacts/checkpoint_04_inspector_drawer.png` (172,204 bytes)
+  - `qa-artifacts/checkpoint_04_symbol_grouping.png` (194,080 bytes)
+  - `qa-artifacts/checkpoint_04_drawer_scan_health.png` (161,931 bytes)
+- **Gate Status**: **PHASE 4 COMPLETE — PROCEEDING TO PHASE 5**

@@ -102,6 +102,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       });
   }, [analysis]);
 
+  // Group AST symbols by kind for structured code navigation
+  const groupedSymbols = useMemo(() => {
+    if (!selectedFile || selectedFile.symbols.length === 0) return [];
+    const functions: typeof selectedFile.symbols = [];
+    const classes: typeof selectedFile.symbols = [];
+    const interfaces: typeof selectedFile.symbols = [];
+    const variables: typeof selectedFile.symbols = [];
+    const other: typeof selectedFile.symbols = [];
+
+    for (const sym of selectedFile.symbols) {
+      if (sym.kind === "function") {
+        functions.push(sym);
+      } else if (sym.kind === "class") {
+        classes.push(sym);
+      } else if (sym.kind === "interface" || sym.kind === "type") {
+        interfaces.push(sym);
+      } else if (sym.kind === "variable") {
+        variables.push(sym);
+      } else {
+        other.push(sym);
+      }
+    }
+
+    const groups: Array<{ label: string; kind: string; symbols: typeof selectedFile.symbols }> = [];
+    if (functions.length > 0) groups.push({ label: "Functions & Methods", kind: "function", symbols: functions });
+    if (classes.length > 0) groups.push({ label: "Classes", kind: "class", symbols: classes });
+    if (interfaces.length > 0) groups.push({ label: "Interfaces & Types", kind: "interface", symbols: interfaces });
+    if (variables.length > 0) groups.push({ label: "Variables & Constants", kind: "variable", symbols: variables });
+    if (other.length > 0) groups.push({ label: "Other Declarations", kind: "other", symbols: other });
+
+    return groups;
+  }, [selectedFile]);
+
   function handleCopyPath() {
     if (selectedFile) {
       navigator.clipboard.writeText(selectedFile.path);
@@ -341,20 +374,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <div className="tab-pane">
             <div className="metric-tiles-grid">
               <div className="metric-tile">
-                <span className="metric-label">SYMBOLS</span>
-                <span className="metric-value font-mono">{selectedFile.symbols.length}</span>
-              </div>
-              <div className="metric-tile">
                 <span className="metric-label">IMPORTS</span>
                 <span className="metric-value font-mono">{selectedFile.imports.length}</span>
               </div>
               <div className="metric-tile">
-                <span className="metric-label">LOCAL DEPS</span>
+                <span className="metric-label">DEPENDENCIES</span>
                 <span className="metric-value font-mono">{selectedFile.dependencies.length}</span>
               </div>
               <div className="metric-tile">
                 <span className="metric-label">DEPENDENTS</span>
                 <span className="metric-value font-mono">{dependents.length}</span>
+              </div>
+              <div className="metric-tile">
+                <span className="metric-label">TOTAL CENTRALITY</span>
+                <span className="metric-value font-mono">{selectedFile.dependencies.length + dependents.length}</span>
               </div>
             </div>
 
@@ -399,24 +432,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         {/* TAB 2: SYMBOLS */}
         {activeTab === "symbols" && (
           <div className="tab-pane">
-            {selectedFile.symbols.length === 0 ? (
+            {groupedSymbols.length === 0 ? (
               <p className="empty-tab-text">No top-level declarations extracted from AST.</p>
             ) : (
-              <ul className="symbols-list">
-                {selectedFile.symbols.map((sym, idx) => (
-                  <li key={`${sym.name}-${idx}`} className="symbol-item">
-                    <div className="symbol-info">
-                      <span className={`symbol-kind-badge kind-${sym.kind} font-mono`}>
-                        {sym.kind.slice(0, 3)}
-                      </span>
-                      <span className="symbol-name font-mono">{sym.name}</span>
+              <div className="symbols-grouped-view">
+                {groupedSymbols.map((group) => (
+                  <div key={group.kind} className="symbol-group">
+                    <div className="symbol-group-header">
+                      <span className="symbol-group-title font-mono">{group.label}</span>
+                      <span className="symbol-group-count font-mono">{group.symbols.length}</span>
                     </div>
-                    <span className="symbol-lines font-mono">
-                      L{sym.startLine}–{sym.endLine}
-                    </span>
-                  </li>
+                    <ul className="symbols-list">
+                      {group.symbols.map((sym, idx) => (
+                        <li key={`${sym.name}-${idx}`} className="symbol-item">
+                          <div className="symbol-info">
+                            <span className={`symbol-kind-badge kind-${sym.kind} font-mono`}>
+                              {sym.kind === "interface" ? "iface" : sym.kind.slice(0, 4)}
+                            </span>
+                            <span className="symbol-name font-mono" title={sym.name}>
+                              {sym.name}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="symbol-line-btn font-mono"
+                            onClick={() => setSourceModalState(true)}
+                            title="Jump to code location in source viewer"
+                          >
+                            L{sym.startLine}–{sym.endLine}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
           </div>
         )}
