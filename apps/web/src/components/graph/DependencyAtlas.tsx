@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import cytoscape, { type Core, type LayoutOptions } from "cytoscape";
+import React, { useEffect, useRef, useState, useMemo } from "react";
+import cytoscape, { type Core } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import {
   ZoomIn,
@@ -10,6 +10,11 @@ import {
   Compass,
 } from "lucide-react";
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
+import { getGraphStyles } from "./graphStyles";
+import {
+  runLayoutWithSafeFit,
+  type GraphLayoutName,
+} from "./graphLayouts";
 
 cytoscape.use(dagre);
 
@@ -23,8 +28,8 @@ interface DependencyAtlasProps {
   onClearImpact: () => void;
   loading: boolean;
   globalSearchQuery?: string;
-  activeLayout?: "dagre" | "concentric" | "cose";
-  onLayoutChange?: (layout: "dagre" | "concentric" | "cose") => void;
+  activeLayout?: GraphLayoutName;
+  onLayoutChange?: (layout: GraphLayoutName) => void;
   fitTrigger?: number;
 }
 
@@ -38,13 +43,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   onClearImpact,
   loading,
   globalSearchQuery = "",
-  activeLayout,
+  activeLayout = "dagre",
   onLayoutChange,
   fitTrigger,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
-  const [layoutName, setLayoutName] = useState<"dagre" | "concentric" | "cose">(activeLayout || "dagre");
+  const [layoutName, setLayoutName] = useState<GraphLayoutName>(activeLayout);
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
   const [zoomLevel, setZoomLevel] = useState(100);
 
@@ -58,252 +63,63 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   // Trigger fit when fitTrigger updates
   useEffect(() => {
     if (fitTrigger && cyRef.current) {
-      cyRef.current.fit(undefined, 40);
-      setZoomLevel(Math.round(cyRef.current.zoom() * 100));
+      handleFit();
     }
   }, [fitTrigger]);
 
-  // Layout configurations
-  const getLayoutConfig = (name: "dagre" | "concentric" | "cose"): LayoutOptions => {
-    switch (name) {
-      case "dagre":
-        return {
-          name: "dagre",
-          rankDir: "TB",
-          ranker: "network-simplex",
-          acyclicer: "greedy",
-          nodeSep: 45,
-          edgeSep: 25,
-          rankSep: 75,
-          spacingFactor: 1.05,
-          nodeDimensionsIncludeLabels: true,
-          padding: 30,
-        } as unknown as LayoutOptions;
-      case "concentric":
-        return {
-          name: "concentric" as const,
-          concentric: (node: cytoscape.NodeSingular) => node.degree(),
-          levelWidth: () => 2,
-          padding: 40,
-          nodeDimensionsIncludeLabels: true,
-        };
-      case "cose":
-        return {
-          name: "cose" as const,
-          idealEdgeLength: () => 100,
-          nodeOverlap: 20,
-          refresh: 20,
-          fit: true,
-          padding: 40,
-          randomize: false,
-          componentSpacing: 100,
-          nodeRepulsion: () => 400000,
-          edgeElasticity: () => 100,
-          nestingFactor: 5,
-        };
-    }
-  };
+  function getFileBaseName(path: string) {
+    return path.split("/").pop() ?? path;
+  }
 
-  const getFileBaseName = (path: string) => path.split("/").pop() ?? path;
+  // Pre-calculate elements for Cytoscape
+  const elements = useMemo<cytoscape.ElementDefinition[]>(() => {
+    if (!graphData || graphData.nodes.length === 0) return [];
 
-  // Initialize and update Cytoscape graph
+    const nodes: cytoscape.ElementDefinition[] = graphData.nodes.map((node) => {
+      const fileObj = files.find((f) => f.path === node.path);
+      const symbolCount = fileObj?.symbols.length ?? 0;
+      const baseName = getFileBaseName(node.path);
+
+      return {
+        data: {
+          id: node.id,
+          label: baseName,
+          fullPath: node.path,
+          language: node.language,
+          extension: node.extension,
+          symbolCount,
+        },
+      };
+    });
+
+    const edges: cytoscape.ElementDefinition[] = graphData.edges.map((edge, idx) => ({
+      data: {
+        id: edge.id || `edge-${idx}`,
+        source: edge.source,
+        target: edge.target,
+        importSource: edge.importSource,
+        startLine: edge.startLine,
+        relationType: edge.relationType || "IMPORTS",
+        resolutionMethod: edge.resolutionMethod || "ast_relative",
+        confidence: edge.confidence || "observed",
+      },
+      classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
+    }));
+
+    return [...nodes, ...edges];
+  }, [graphData, files]);
+
+  // Initialize Cytoscape
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !graphData || graphData.nodes.length === 0) return;
+    if (!container || elements.length === 0) return;
 
     cyRef.current?.destroy();
-
-    const elements: cytoscape.ElementDefinition[] = [
-      ...graphData.nodes.map((node) => {
-        const fileObj = files.find((f) => f.path === node.path);
-        const symbolCount = fileObj?.symbols.length ?? 0;
-        const baseName = getFileBaseName(node.path);
-        const ext = node.extension.toLowerCase();
-        let langColor = "#3178C6"; // TS default
-        if (ext.startsWith(".js")) langColor = "#D97706";
-        else if (ext === ".json") langColor = "#6B7280";
-        else if (ext === ".md") langColor = "#0D9488";
-        else if (ext === ".css") langColor = "#8B5CF6";
-
-        return {
-          data: {
-            id: node.id,
-            label: baseName,
-            fullPath: node.path,
-            language: node.language,
-            extension: node.extension,
-            symbolCount,
-            langColor,
-          },
-        };
-      }),
-      ...graphData.edges.map((edge, idx) => ({
-        data: {
-          id: edge.id || `edge-${idx}`,
-          source: edge.source,
-          target: edge.target,
-          importSource: edge.importSource,
-          startLine: edge.startLine,
-          relationType: edge.relationType || "IMPORTS",
-          resolutionMethod: edge.resolutionMethod || "ast_relative",
-          confidence: edge.confidence || "observed",
-        },
-        classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
-      })),
-    ];
 
     const cy = cytoscape({
       container,
       elements,
-      style: [
-        {
-          selector: "node",
-          style: {
-            shape: "round-rectangle",
-            label: "data(label)",
-            color: "#17191F",
-            "font-size": 11,
-            "font-family": "Geist, Inter, -apple-system, sans-serif",
-            "font-weight": 500,
-            "text-valign": "center",
-            "text-halign": "center",
-            "text-wrap": "ellipsis",
-            "text-max-width": "120px",
-            "background-color": "#FFFFFF",
-            width: 140,
-            height: 36,
-            "border-width": 1.5,
-            "border-color": "#E5E7EB",
-            "overlay-opacity": 0,
-            "min-zoomed-font-size": 8,
-          },
-        },
-        {
-          selector: "node:selected",
-          style: {
-            "background-color": "#EDF1FF",
-            "border-color": "#4563EB",
-            "border-width": 2,
-            color: "#4563EB",
-            "font-weight": 600,
-            "z-index": 10,
-          },
-        },
-        {
-          selector: "node.neighbor-connected",
-          style: {
-            "border-color": "#4563EB",
-            "border-width": 1.5,
-            "background-color": "#F4F7FF",
-            "z-index": 5,
-          },
-        },
-        {
-          selector: "node.dimmed",
-          style: {
-            opacity: 0.18,
-            "text-opacity": 0.25,
-          },
-        },
-        {
-          selector: "node.impact-changed",
-          style: {
-            "background-color": "#FDF1EB",
-            "border-color": "#E87942",
-            "border-width": 2.5,
-            width: 148,
-            height: 40,
-            color: "#E87942",
-            "font-weight": 600,
-            opacity: 1,
-            "text-opacity": 1,
-            "z-index": 20,
-          },
-        },
-        {
-          selector: "node.impact-direct",
-          style: {
-            "background-color": "#FFF5EE",
-            "border-color": "#E87942",
-            "border-width": 2,
-            color: "#E87942",
-            "font-weight": 500,
-            opacity: 1,
-            "text-opacity": 1,
-            "z-index": 15,
-          },
-        },
-        {
-          selector: "node.impact-transitive",
-          style: {
-            "background-color": "#FAFAFA",
-            "border-color": "#FB923C",
-            "border-width": 1.5,
-            color: "#EA580C",
-            opacity: 1,
-            "text-opacity": 1,
-            "z-index": 12,
-          },
-        },
-        {
-          selector: "edge",
-          style: {
-            width: 1.5,
-            "line-color": "#E5E7EB",
-            "target-arrow-color": "#9BA3B1",
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-            "arrow-scale": 0.85,
-            opacity: 0.85,
-            "line-cap": "round",
-          },
-        },
-        {
-          selector: "edge.edge-cross-pkg",
-          style: {
-            "line-style": "dashed",
-            "line-dash-pattern": [6, 3],
-            width: 1.75,
-            "line-color": "#4563EB",
-            "target-arrow-color": "#4563EB",
-          },
-        },
-        {
-          selector: "edge:selected",
-          style: {
-            "line-color": "#4563EB",
-            "target-arrow-color": "#4563EB",
-            width: 2,
-            opacity: 1,
-          },
-        },
-        {
-          selector: "edge.edge-connected",
-          style: {
-            "line-color": "#4563EB",
-            "target-arrow-color": "#4563EB",
-            width: 2,
-            opacity: 1,
-          },
-        },
-        {
-          selector: "edge.dimmed",
-          style: {
-            opacity: 0.1,
-          },
-        },
-        {
-          selector: "edge.impact-path",
-          style: {
-            "line-color": "#E87942",
-            "target-arrow-color": "#E87942",
-            width: 2.5,
-            opacity: 1,
-            "arrow-scale": 1.1,
-            "z-index": 15,
-          },
-        },
-      ],
+      style: getGraphStyles(),
       minZoom: 0.15,
       maxZoom: 3.5,
       wheelSensitivity: 0.25,
@@ -338,19 +154,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       }
     });
 
-    // Initial layout execution
-    const layout = cy.layout(getLayoutConfig(layoutName));
-    layout.one("layoutstop", () => {
-      if (!cy.destroyed()) {
-        cy.resize();
-        cy.fit(cy.elements(), 35);
-        if (cy.zoom() < 0.32) {
-          cy.zoom(0.42);
-          cy.center();
-        }
-      }
-    });
-    layout.run();
+    // Run layout with safe fit
+    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
 
     return () => {
       resizeObserver.disconnect();
@@ -359,9 +164,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         cyRef.current = null;
       }
     };
-  }, [graphData, layoutName]);
+  }, [elements, layoutName]);
 
-  // Handle Impact Highlighting & Selection Highlighting
+  // Handle Layered Highlights: Selection & Change Impact Traversal
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || cy.destroyed()) return;
@@ -369,8 +174,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     const allNodes = cy.nodes();
     const allEdges = cy.edges();
 
-    allNodes.removeClass("dimmed impact-changed impact-direct impact-transitive neighbor-connected");
-    allEdges.removeClass("dimmed impact-path edge-connected");
+    allNodes.removeClass(
+      "dimmed impact-changed impact-direct impact-transitive neighbor-connected neighbor-outgoing neighbor-incoming selected"
+    );
+    allEdges.removeClass(
+      "dimmed impact-path edge-connected edge-outgoing edge-incoming"
+    );
 
     // Case 1: Impact Report Active
     if (impactReport) {
@@ -413,6 +222,14 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       });
 
+      // If user also has a file selected while viewing impact, overlay selection ring without removing impact colors!
+      if (selectedFile) {
+        const selectedNode = cy.getElementById(selectedFile.path);
+        if (selectedNode.length > 0) {
+          selectedNode.addClass("selected");
+        }
+      }
+
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
         cy.animate(
@@ -427,43 +244,39 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       return;
     }
 
-    // Case 2: Selected File
+    // Case 2: Selected File Active
     if (selectedFile) {
       const selectedNode = cy.getElementById(selectedFile.path);
       if (selectedNode.length > 0) {
-        cy.elements().unselect();
-        selectedNode.select();
-
-        const neighborhood = selectedNode.neighborhood();
         allNodes.addClass("dimmed");
         allEdges.addClass("dimmed");
 
-        selectedNode.removeClass("dimmed");
-        neighborhood.nodes().removeClass("dimmed").addClass("neighbor-connected");
-        neighborhood.edges().removeClass("dimmed").addClass("edge-connected");
+        selectedNode.removeClass("dimmed").addClass("selected");
+
+        // Distinguish outgoing dependencies (A -> B) vs incoming dependents (C -> A)
+        const outgoingEdges = selectedNode.outgoers("edge");
+        const outgoingNodes = selectedNode.outgoers("node");
+        outgoingEdges.removeClass("dimmed").addClass("edge-outgoing");
+        outgoingNodes.removeClass("dimmed").addClass("neighbor-outgoing");
+
+        const incomingEdges = selectedNode.incomers("edge");
+        const incomingNodes = selectedNode.incomers("node");
+        incomingEdges.removeClass("dimmed").addClass("edge-incoming");
+        incomingNodes.removeClass("dimmed").addClass("neighbor-incoming");
+
+        const cluster = selectedNode.neighborhood().nodes().add(selectedNode);
+        cy.animate(
+          {
+            fit: { eles: cluster, padding: 85 },
+            duration: 350,
+          },
+          { queue: false }
+        );
       }
     }
   }, [impactReport, selectedFile]);
 
-  // Synchronize with external selectedFile change
-  useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy || cy.destroyed() || !selectedFile) return;
-
-    const node = cy.getElementById(selectedFile.path);
-    if (node.length > 0) {
-      const cluster = node.neighborhood().nodes().add(node);
-      cy.animate(
-        {
-          fit: { eles: cluster, padding: 85 },
-          duration: 350,
-        },
-        { queue: false }
-      );
-    }
-  }, [selectedFile]);
-
-  // Handle Global Search filtering/focus
+  // Handle Global Search Focus
   const activeSearch = globalSearchQuery.trim();
   useEffect(() => {
     const cy = cyRef.current;
@@ -490,7 +303,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleFit() {
     const cy = cyRef.current;
-    if (!cy) return;
+    if (!cy || cy.destroyed()) return;
+
     if (selectedFile) {
       const node = cy.getElementById(selectedFile.path);
       if (node.length > 0) {
@@ -499,6 +313,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         return;
       }
     }
+
     if (impactReport) {
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
@@ -506,12 +321,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         return;
       }
     }
+
     cy.animate({ fit: { eles: cy.elements(), padding: 40 }, duration: 300 });
   }
 
   function handleZoomIn() {
     const cy = cyRef.current;
-    if (!cy) return;
+    if (!cy || cy.destroyed()) return;
     cy.zoom({
       level: cy.zoom() * 1.25,
       renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
@@ -520,7 +336,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleZoomOut() {
     const cy = cyRef.current;
-    if (!cy) return;
+    if (!cy || cy.destroyed()) return;
     cy.zoom({
       level: cy.zoom() * 0.8,
       renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
@@ -529,12 +345,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleResetLayout() {
     const cy = cyRef.current;
-    if (!cy) return;
-    const layout = cy.layout(getLayoutConfig(layoutName));
-    layout.one("layoutstop", () => {
-      cy.fit(cy.elements(), 40);
-    });
-    layout.run();
+    if (!cy || cy.destroyed()) return;
+    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
   }
 
   return (
@@ -587,7 +399,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
               <select
                 value={layoutName}
                 onChange={(e) => {
-                  const val = e.target.value as "dagre" | "concentric" | "cose";
+                  const val = e.target.value as GraphLayoutName;
                   setLayoutName(val);
                   onLayoutChange?.(val);
                 }}

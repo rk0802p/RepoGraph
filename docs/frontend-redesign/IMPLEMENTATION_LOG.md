@@ -67,7 +67,7 @@
 | **Baseline** | Phase 0 | 1440 × 900 | `16_precision_desktop_overview.png` | Current application baseline before redesign | **Captured** |
 | **Checkpoint 1** | Phase 1 | 1440 × 900 | `checkpoint_01_shell_grid.png` | 56px TopBar, 3-panel CSS grid layout, panel toggles | **Captured** |
 | **Checkpoint 2** | Phase 2 | 1440 × 900 | `checkpoint_02_explorer_tree.png` | 264px Explorer, 28px tree rows, live counts, search filter | **Captured** |
-| **Checkpoint 3** | Phase 3 | 1440 × 900 | `checkpoint_03_dependency_atlas.png` | Decoupled Cytoscape, 110–150px cards, 20px grid, zoom bar | *Queued* |
+| **Checkpoint 3** | Phase 3 | 1440 × 900 | `checkpoint_03_dependency_atlas.png` | Decoupled Cytoscape, 110–150px cards, 20px grid, zoom bar | **Captured** |
 | **Checkpoint 4** | Phase 4 | 1440 × 900 | `checkpoint_04_inspector_drawer.png` | 2-col metric grid, symbol groups, responsive drawer clamp | *Queued* |
 | **Checkpoint 5** | Phase 5 | 1440 × 900 | `checkpoint_05_impact_workflow.png` | Observed impact traversal, layered root/dependent styling | *Queued* |
 | **Checkpoint 6** | Phase 6 | 1440 × 900 | `checkpoint_06_final_release.png` | Command palette registry, responsive polish, final release | *Queued* |
@@ -119,3 +119,28 @@
   - `qa-artifacts/checkpoint_02_symbol_search.png` (139,950 bytes)
   - `qa-artifacts/checkpoint_02_insights_tab.png` (168,921 bytes)
 - **Gate Status**: **PHASE 2 COMPLETE — PROCEEDING TO PHASE 3**
+
+---
+
+## 6. Phase 3 Verification & Gate Log
+
+- **Audit Date**: November 2026
+- **Test Suite**: 76/76 passing (71 API/shared tests + 5 Web helper tests)
+- **Production Build**: Succeeded (`tsc -b && vite build` clean, 0 errors)
+- **Cytoscape Decoupling**:
+  - `graphStyles.ts`: Authoritative layered node and directional edge stylesheet.
+  - `graphLayouts.ts`: Clean layout algorithms (Dagre, Concentric, COSE) with `runLayoutWithSafeFit`.
+- **Canvas Visual Specification**:
+  - Background: 20px `#EDF0F4` dot grid on `#FAFBFC` canvas background.
+  - Node Cards: 130px × 36px with 7px rounded corners and `#FFFFFF` panel fill.
+  - Directional Edges: `A → B` with triangle arrowheads at imported target.
+  - Layered Selection: `#EEF1FF` fill with `#526BE8` selection ring; outgoing edges blue (`#526BE8`), incoming edges teal (`#269B79`).
+- **Floating Controls & Legend**:
+  - Floating zoom bar with percentage display (`{zoomLevel}%`) and zoom in/out/fit triggers.
+  - Floating legend displaying Source, Selected, Workspace Pkg, Root Change, and Dependent swatches.
+  - Dynamic status bar displaying repository, active layout, files, and edges count.
+- **Artifacts Saved**:
+  - `qa-artifacts/checkpoint_03_dependency_atlas.png` (227,331 bytes)
+  - `qa-artifacts/checkpoint_03_node_selection.png` (162,921 bytes)
+  - `qa-artifacts/checkpoint_03_layout_concentric.png` (216,378 bytes)
+- **Gate Status**: **PHASE 3 COMPLETE — PROCEEDING TO PHASE 4**
