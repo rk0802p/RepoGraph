@@ -4,6 +4,10 @@ import {
   Network,
   Unplug,
   Package,
+  RefreshCw,
+  FolderTree,
+  Activity,
+  X,
 } from "lucide-react";
 import type { AnalyzedFile, RepositoryAnalysis } from "../../api";
 import { FileTree } from "./FileTree";
@@ -22,7 +26,7 @@ interface RepositoryExplorerProps {
   collapsed?: boolean;
 }
 
-export type InsightFilter = "none" | "modules" | "hubs" | "orphans";
+export type ExplorerTab = "workspace" | "insights";
 
 export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   repositoryPath,
@@ -37,10 +41,10 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   changedFilePath,
   collapsed = false,
 }) => {
+  const [activeTab, setActiveTab] = useState<ExplorerTab>("workspace");
   const [treeSearch, setTreeSearch] = useState("");
   const [selectedLanguage, setSelectedLanguage] = useState<string>("all");
   const [showTests, setShowTests] = useState(true);
-  const [activeInsight, setActiveInsight] = useState<InsightFilter>("none");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -48,6 +52,21 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
       onAnalyze(repositoryPath.trim());
     }
   }
+
+  // Calculate live total symbols across files
+  const totalSymbols = useMemo(() => {
+    if (!analysis) return 0;
+    if (analysis.summary?.totalSymbols !== undefined) {
+      return analysis.summary.totalSymbols;
+    }
+    return analysis.files.reduce((acc, f) => acc + (f.symbols?.length || 0), 0);
+  }, [analysis]);
+
+  // Total files count
+  const totalFiles = useMemo(() => {
+    if (!analysis) return 0;
+    return analysis.totalFiles || analysis.files.length;
+  }, [analysis]);
 
   // Identify high-coupling hub files (degree >= 3)
   const highCouplingFiles = useMemo(() => {
@@ -83,30 +102,39 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
       const prefix = parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
       groups.set(prefix, (groups.get(prefix) || 0) + 1);
     }
-    return Array.from(groups.entries()).map(([name, count]) => ({ name, count }));
+    return Array.from(groups.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
   }, [analysis]);
-
-  // Files to display based on active insight filter
-  const displayedFiles = useMemo(() => {
-    if (!analysis) return [];
-    if (activeInsight === "hubs") {
-      return highCouplingFiles.map((h) => h.file);
-    }
-    if (activeInsight === "orphans") {
-      return orphanFiles;
-    }
-    return analysis.files;
-  }, [analysis, activeInsight, highCouplingFiles, orphanFiles]);
 
   return (
     <aside className={`explorer-root ${collapsed ? "collapsed" : ""}`}>
-      {/* 1. WORKSPACE HEADER */}
+      {/* 1. EXPLORER HEADER */}
       <div className="explorer-header">
-        <div className="section-eyebrow">
-          <span>WORKSPACE</span>
-          {analysis && (
-            <span className="file-count-badge font-mono">{analysis.totalFiles}</span>
-          )}
+        <div className="explorer-title-row">
+          <div className="explorer-title-group">
+            <span className="explorer-title">EXPLORER</span>
+            <span className="explorer-repo-name font-mono">
+              {analysis?.repository || repositoryPath || "Workspace"}
+            </span>
+          </div>
+
+          <div className="explorer-actions">
+            {analysis && (
+              <span className="explorer-badge font-mono" title={`${totalFiles} files · ${totalSymbols} symbols`}>
+                {totalFiles} files · {totalSymbols} symbols
+              </span>
+            )}
+            <button
+              type="button"
+              className="explorer-action-btn"
+              onClick={() => onAnalyze(repositoryPath)}
+              disabled={loading}
+              title="Rescan repository"
+            >
+              <RefreshCw size={13} className={loading ? "spin" : ""} />
+            </button>
+          </div>
         </div>
 
         {/* Compact Target Path Form */}
@@ -130,157 +158,207 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
         </form>
 
         {error && <div className="target-error-banner font-mono">{error}</div>}
-
-        {/* Tree Search & Filter Toolbar */}
-        <div className="tree-search-bar">
-          <Search size={13} className="tree-search-icon" />
-          <input
-            type="text"
-            value={treeSearch}
-            onChange={(e) => setTreeSearch(e.target.value)}
-            placeholder="Filter files or symbols..."
-            className="tree-search-input font-sans"
-          />
-          {treeSearch && (
-            <button
-              type="button"
-              className="tree-search-clear"
-              onClick={() => setTreeSearch("")}
-            >
-              ×
-            </button>
-          )}
-        </div>
-
-        {/* Language & Test filter chips */}
-        <div className="filter-chips-row">
-          <button
-            type="button"
-            className={`filter-chip ${selectedLanguage === "all" ? "active" : ""}`}
-            onClick={() => setSelectedLanguage("all")}
-          >
-            All
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${selectedLanguage === "ts" ? "active" : ""}`}
-            onClick={() => setSelectedLanguage("ts")}
-          >
-            TS
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${selectedLanguage === "js" ? "active" : ""}`}
-            onClick={() => setSelectedLanguage("js")}
-          >
-            JS
-          </button>
-          <button
-            type="button"
-            className={`filter-chip toggle-chip ${showTests ? "active" : ""}`}
-            onClick={() => setShowTests((v) => !v)}
-            title="Toggle unit test and spec files"
-          >
-            Tests
-          </button>
-        </div>
       </div>
 
-      {/* 2. FILE TREE SCROLL AREA */}
-      <div className="explorer-tree-area">
-        {analysis ? (
-          <FileTree
-            files={displayedFiles}
-            selectedFile={selectedFile}
-            onSelectFile={onSelectFile}
-            impactedPaths={impactedPaths}
-            changedFilePath={changedFilePath}
-            searchFilter={treeSearch}
-            selectedLanguage={selectedLanguage}
-            showTests={showTests}
-          />
-        ) : (
-          <div className="explorer-loading-state">
-            <span className="mini-spinner-large" />
-            <p>Scanning repository...</p>
+      {/* 2. TAB SWITCHER: WORKSPACE vs INSIGHTS */}
+      <div className="explorer-tabs">
+        <button
+          type="button"
+          className={`explorer-tab-btn ${activeTab === "workspace" ? "active" : ""}`}
+          onClick={() => setActiveTab("workspace")}
+        >
+          <FolderTree size={13} />
+          <span>WORKSPACE</span>
+          {analysis && <span className="tab-badge font-mono">{totalFiles}</span>}
+        </button>
+
+        <button
+          type="button"
+          className={`explorer-tab-btn ${activeTab === "insights" ? "active" : ""}`}
+          onClick={() => setActiveTab("insights")}
+        >
+          <Activity size={13} />
+          <span>INSIGHTS</span>
+          {analysis && (
+            <span className="tab-badge font-mono">
+              {highCouplingFiles.length + orphanFiles.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* 3. WORKSPACE TAB CONTENT */}
+      {activeTab === "workspace" && (
+        <>
+          {/* Search & Filter Toolbar */}
+          <div className="explorer-filter-bar">
+            <div className="filter-input-wrap">
+              <Search size={13} className="filter-icon" />
+              <input
+                type="text"
+                value={treeSearch}
+                onChange={(e) => setTreeSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setTreeSearch("");
+                  }
+                }}
+                placeholder="Filter files or symbols..."
+                className="filter-input font-sans"
+              />
+              {treeSearch && (
+                <button
+                  type="button"
+                  className="filter-clear-btn"
+                  onClick={() => setTreeSearch("")}
+                  title="Clear filter (Esc)"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {/* Filter Chips */}
+            <div className="filter-chips-row">
+              <button
+                type="button"
+                className={`filter-chip ${selectedLanguage === "all" ? "active" : ""}`}
+                onClick={() => setSelectedLanguage("all")}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${selectedLanguage === "ts" ? "active" : ""}`}
+                onClick={() => setSelectedLanguage("ts")}
+              >
+                TS
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${selectedLanguage === "js" ? "active" : ""}`}
+                onClick={() => setSelectedLanguage("js")}
+              >
+                JS
+              </button>
+              <button
+                type="button"
+                className={`filter-chip toggle-chip ${showTests ? "active" : ""}`}
+                onClick={() => setShowTests((v) => !v)}
+                title="Toggle test files"
+              >
+                Tests
+              </button>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* 3. INSIGHTS SECTION (Raycast/Linear Style) */}
-      <div className="explorer-insights-section">
-        <div className="insights-header">
-          <span className="section-eyebrow">INSIGHTS</span>
-          {activeInsight !== "none" && (
-            <button
-              type="button"
-              className="insights-reset-btn font-mono"
-              onClick={() => setActiveInsight("none")}
-            >
-              Reset
-            </button>
-          )}
-        </div>
-
-        <div className="insights-nav">
-          {/* Modules Filter */}
-          <button
-            type="button"
-            className={`insight-item-btn ${activeInsight === "modules" ? "active" : ""}`}
-            onClick={() =>
-              setActiveInsight((prev) => (prev === "modules" ? "none" : "modules"))
-            }
-          >
-            <div className="insight-icon">
-              <Package size={14} />
-            </div>
-            <span className="insight-title">Modules</span>
-            <span className="insight-badge font-mono">{modulePackages.length}</span>
-          </button>
-
-          {/* High Coupling (Hubs) Filter */}
-          <button
-            type="button"
-            className={`insight-item-btn ${activeInsight === "hubs" ? "active" : ""}`}
-            onClick={() =>
-              setActiveInsight((prev) => (prev === "hubs" ? "none" : "hubs"))
-            }
-          >
-            <div className="insight-icon accent-orange">
-              <Network size={14} />
-            </div>
-            <span className="insight-title">High coupling</span>
-            <span className="insight-badge font-mono">{highCouplingFiles.length}</span>
-          </button>
-
-          {/* Orphan Files Filter */}
-          <button
-            type="button"
-            className={`insight-item-btn ${activeInsight === "orphans" ? "active" : ""}`}
-            onClick={() =>
-              setActiveInsight((prev) => (prev === "orphans" ? "none" : "orphans"))
-            }
-          >
-            <div className="insight-icon">
-              <Unplug size={14} />
-            </div>
-            <span className="insight-title">Orphan files</span>
-            <span className="insight-badge font-mono">{orphanFiles.length}</span>
-          </button>
-        </div>
-
-        {/* Expanded Modules Preview if active */}
-        {activeInsight === "modules" && (
-          <div className="modules-expanded-list">
-            {modulePackages.map((mod) => (
-              <div key={mod.name} className="module-row font-mono">
-                <span className="module-name">{mod.name}</span>
-                <span className="module-count">{mod.count} files</span>
+          {/* Tree Scroll Area */}
+          <div className="explorer-tree-scroll">
+            {analysis ? (
+              <FileTree
+                files={analysis.files}
+                selectedFile={selectedFile}
+                onSelectFile={onSelectFile}
+                impactedPaths={impactedPaths}
+                changedFilePath={changedFilePath}
+                searchFilter={treeSearch}
+                selectedLanguage={selectedLanguage}
+                showTests={showTests}
+                onClearSearch={() => setTreeSearch("")}
+              />
+            ) : (
+              <div className="explorer-loading-state">
+                <span className="mini-spinner-large" />
+                <p>Scanning repository...</p>
               </div>
-            ))}
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
+
+      {/* 4. INSIGHTS TAB CONTENT */}
+      {activeTab === "insights" && (
+        <div className="explorer-insights">
+          {/* Module Packages Group */}
+          <div className="insights-card">
+            <div className="insights-header">
+              <Package size={14} className="insights-icon" />
+              <span className="insights-title">MODULES & PACKAGES</span>
+              <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
+                {modulePackages.length}
+              </span>
+            </div>
+            <ul className="insights-list">
+              {modulePackages.map((mod) => (
+                <li key={mod.name} className="insights-row font-mono">
+                  <span className="insights-label">{mod.name}</span>
+                  <span className="insights-value">{mod.count} files</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* High Coupling Hubs */}
+          <div className="insights-card">
+            <div className="insights-header">
+              <Network size={14} className="insights-icon accent-orange" />
+              <span className="insights-title">HIGH COUPLING HUBS</span>
+              <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
+                {highCouplingFiles.length}
+              </span>
+            </div>
+            <ul className="insights-list">
+              {highCouplingFiles.length === 0 ? (
+                <li className="insights-empty">No hub files (degree ≥ 3)</li>
+              ) : (
+                highCouplingFiles.map(({ file, degree }) => (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      className={`insights-item-btn font-mono ${selectedFile?.path === file.path ? "active" : ""}`}
+                      onClick={() => onSelectFile(file)}
+                      title={`Select ${file.path}`}
+                    >
+                      <span className="insights-file-path">{file.path}</span>
+                      <span className="badge-accent font-mono">{degree} deg</span>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+
+          {/* Orphan Files */}
+          <div className="insights-card">
+            <div className="insights-header">
+              <Unplug size={14} className="insights-icon" />
+              <span className="insights-title">ORPHAN FILES</span>
+              <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
+                {orphanFiles.length}
+              </span>
+            </div>
+            <ul className="insights-list">
+              {orphanFiles.length === 0 ? (
+                <li className="insights-empty">No disconnected orphan files</li>
+              ) : (
+                orphanFiles.slice(0, 15).map((file) => (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      className={`insights-item-btn font-mono ${selectedFile?.path === file.path ? "active" : ""}`}
+                      onClick={() => onSelectFile(file)}
+                      title={`Select ${file.path}`}
+                    >
+                      <span className="insights-file-path">{file.path}</span>
+                      <span className="badge-muted font-mono">0 edges</span>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };
