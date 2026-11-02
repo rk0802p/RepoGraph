@@ -1,6 +1,9 @@
 @import "./styles/tokens.css";
 
-/* Reset & Box Sizing */
+/* ==========================================================================
+   GLOBAL RESET & BASELINE
+   ========================================================================== */
+
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
@@ -14,12 +17,13 @@ html, body {
 }
 
 body {
-  font-family: var(--font-sans);
-  background-color: var(--color-canvas);
-  color: var(--color-ink);
+  font-family: var(--font-ui);
+  background-color: var(--color-app);
+  color: var(--color-text-primary);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 #root {
@@ -30,7 +34,10 @@ body {
   overflow: hidden;
 }
 
-/* Custom Scrollbars in Warm Ivory Style */
+/* ==========================================================================
+   CUSTOM PRECISION SCROLLBARS
+   ========================================================================== */
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -49,33 +56,37 @@ body {
   background: var(--color-border-strong);
 }
 
-/* Typography Utilities */
-.font-serif {
-  font-family: var(--font-serif);
-}
+/* ==========================================================================
+   TYPOGRAPHY UTILITIES
+   ========================================================================== */
 
+.font-ui,
 .font-sans {
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
 }
 
 .font-mono {
   font-family: var(--font-mono);
 }
 
-/* Common UI Elements */
+/* ==========================================================================
+   COMMON INTERACTIVE ELEMENTS
+   ========================================================================== */
+
 button {
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   cursor: pointer;
   border: none;
   background: none;
 }
 
 input, select, textarea {
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
+  color: inherit;
 }
 
-/* Focus Outline */
+/* Keyboard Accessible Focus Ring */
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-border-focus);
   outline-offset: 1px;
 }

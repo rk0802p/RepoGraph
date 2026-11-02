@@ -1,131 +1,188 @@
-/* RepoGraph — Linear × Vercel × Raycast Design System
- * Theme: RepoGraph / Precision Light
- * Modern Light · Developer-first · Minimal · Precision UI
+/* RepoGraph 2.0 — Soft Precision Design Tokens
+ * Direction: Linear × Vercel × Raycast
+ * Authority: docs/frontend-redesign/DESIGN_SPEC.md
  */
 
 :root {
-  /* 1. Surfaces & Backgrounds */
-  --bg-app: #F7F8FA;
-  --bg-panel: #FFFFFF;
-  --bg-subtle: #F2F4F7;
-  --bg-hover: #EAEEF3;
-  --bg-active: #E2E6EC;
-  --bg-elevated: #FFFFFF;
-  --bg-sunken: #ECEFF3;
-  --bg-overlay: rgba(23, 25, 31, 0.4);
+  /* ========================================================================
+     1. APPLICATION SURFACES
+     ======================================================================== */
+  --color-app: #F6F7F9;
+  --color-panel: #FFFFFF;
+  --color-panel-secondary: #FAFBFC;
+  --color-surface-hover: #F1F3F6;
+  --color-surface-active: #E9EDF5;
+  --color-surface-sunken: #F0F2F5;
+  --color-overlay: rgba(32, 36, 45, 0.4);
 
-  /* 2. Text & Typography */
-  --text-primary: #17191F;
-  --text-secondary: #737B8C;
-  --text-muted: #9BA3B1;
-  --text-inverse: #FFFFFF;
+  /* ========================================================================
+     2. BORDERS & OUTLINES
+     ======================================================================== */
+  --color-border: #E6E9EF;
+  --color-border-subtle: #E6E9EF;
+  --color-border-strong: #D7DCE5;
+  --color-border-focus: #526BE8;
 
-  /* 3. Borders & Dividers */
-  --border-subtle: #E5E7EB;
-  --border-default: #E5E7EB;
-  --border-strong: #D1D5DB;
-  --border-focus: #4563EB;
+  /* ========================================================================
+     3. TYPOGRAPHY & TEXT
+     ======================================================================== */
+  --color-text-primary: #20242D;
+  --color-text-secondary: #626B7B;
+  --color-text-muted: #929AA8;
+  --color-text-disabled: #B5BBC5;
+  --color-text-inverse: #FFFFFF;
 
-  /* 4. Primary Accent: Electric Blue (Linear/Raycast Influence) */
-  --color-accent: #4563EB;
-  --color-accent-hover: #3651D4;
-  --color-accent-active: #2940B8;
-  --color-accent-subtle: #EDF1FF;
-  --color-accent-border: #C7D4FB;
+  /* ========================================================================
+     4. PRIMARY ACCENT: RESTRAINED BLUE
+     ======================================================================== */
+  --color-accent: #526BE8;
+  --color-accent-hover: #4059D3;
+  --color-accent-active: #324AC0;
+  --color-accent-soft: #EEF1FF;
+  --color-accent-border: #D9E0FF;
 
-  /* 5. Semantic Colors */
-  --color-success: #159B75;
-  --color-success-subtle: #E7F7F2;
-  --color-success-border: #A3DFC9;
+  /* ========================================================================
+     5. SEMANTIC & IMPACT ACCENTS
+     ======================================================================== */
+  --color-success: #269B79;
+  --color-success-hover: #1F8366;
+  --color-success-soft: #EAF6F1;
+  --color-success-border: #B7E4D3;
 
+  --color-warning: #D99037;
+  --color-warning-soft: #FFF5E8;
+  --color-warning-border: #F8D8B0;
+
+  --color-danger: #D65F66;
+  --color-danger-soft: #FFF0F0;
+  --color-danger-border: #F7BFC2;
+
+  --color-purple: #8973D5;
+  --color-purple-soft: #F2EEFC;
+  --color-purple-border: #D9CEF7;
+
+  /* Burnt orange strictly reserved as semantic impact accent */
   --color-impact: #E87942;
-  --color-impact-hover: #D66731;
-  --color-impact-subtle: #FDF1EB;
-  --color-impact-border: #F8C5AF;
+  --color-impact-hover: #D46934;
+  --color-impact-soft: #FFF5E8;
+  --color-impact-border: #F8CBBA;
 
-  --color-danger: #E5484D;
-  --color-danger-subtle: #FEECEE;
-  --color-danger-border: #F8B4B8;
+  /* ========================================================================
+     6. GRAPH SEMANTIC COLORS
+     ======================================================================== */
+  --graph-node-fill: #FFFFFF;
+  --graph-node-border: #D9DEE7;
+  --graph-node-text: #20242D;
+  --graph-node-sub: #626B7B;
+  --graph-edge: #BFC7D4;
+  --graph-edge-muted: #DCE1E9;
+  --graph-selected: #526BE8;
+  --graph-root-change: #E87942;
+  --graph-root-change-soft: #FFF5E8;
+  --graph-dependent: #269B79;
+  --graph-dependent-soft: #EAF6F1;
+  --graph-canvas-bg: #FAFBFC;
+  --graph-dot-color: #EDF0F4;
 
-  --color-warning: #F59E0B;
-  --color-warning-subtle: #FEF7E6;
-  --color-warning-border: #FCD68A;
+  /* ========================================================================
+     7. TYPOGRAPHY FAMILIES
+     ======================================================================== */
+  --font-ui: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 
-  /* 6. Language Tag Colors (Clean Vercel/Linear Badges) */
-  --tag-ts: #3178C6;
-  --tag-ts-bg: #EFF6FC;
-  --tag-js: #D97706;
-  --tag-js-bg: #FEF9EB;
-  --tag-json: #6B7280;
-  --tag-json-bg: #F3F4F6;
-  --tag-md: #0D9488;
-  --tag-md-bg: #F0FDFA;
-  --tag-css: #8B5CF6;
-  --tag-css-bg: #F5F3FF;
+  /* ========================================================================
+     8. SPACING SCALE
+     ======================================================================== */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
 
-  /* 7. Graph Specific Styling */
-  --graph-canvas-bg: #FFFFFF;
-  --graph-dot-color: #E5E7EB;
-  --graph-node-bg: #FFFFFF;
-  --graph-node-border: #E5E7EB;
-  --graph-node-text: #17191F;
-  --graph-node-sub: #737B8C;
-  --graph-node-hover-border: #9BA3B1;
-  --graph-node-selected-bg: #EDF1FF;
-  --graph-node-selected-border: #4563EB;
-  --graph-node-selected-text: #4563EB;
-  --graph-edge: #E5E7EB;
-  --graph-edge-arrow: #9BA3B1;
-  --graph-edge-active: #4563EB;
-  --graph-edge-impact: #E87942;
-
-  /* 8. Typography Families (Geist Sans + Geist Mono) */
-  --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: 'Geist Mono', 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
-
-  /* 9. Elevations & Shadows (Crisp, High-Precision) */
-  --shadow-xs: 0 1px 2px rgba(23, 25, 31, 0.04);
-  --shadow-sm: 0 1px 3px rgba(23, 25, 31, 0.06), 0 1px 2px rgba(23, 25, 31, 0.03);
-  --shadow-md: 0 4px 6px -1px rgba(23, 25, 31, 0.06), 0 2px 4px -2px rgba(23, 25, 31, 0.03);
-  --shadow-lg: 0 10px 15px -3px rgba(23, 25, 31, 0.08), 0 4px 6px -4px rgba(23, 25, 31, 0.03);
-  --shadow-popover: 0 12px 32px rgba(23, 25, 31, 0.12), 0 2px 6px rgba(23, 25, 31, 0.04);
-  --shadow-palette: 0 20px 48px rgba(23, 25, 31, 0.16), 0 4px 12px rgba(23, 25, 31, 0.06);
-
-  /* 10. Radii */
+  /* ========================================================================
+     9. RADII
+     ======================================================================== */
   --radius-xs: 3px;
   --radius-sm: 5px;
-  --radius-md: 7px;
+  --radius-md: 8px;
   --radius-lg: 10px;
-  --radius-xl: 14px;
+  --radius-xl: 12px;
   --radius-pill: 9999px;
 
-  /* 11. Transitions */
-  --transition-fast: 120ms cubic-bezier(0.16, 1, 0.3, 1);
-  --transition-normal: 180ms cubic-bezier(0.16, 1, 0.3, 1);
-  --transition-smooth: 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  /* ========================================================================
+     10. ELEVATIONS & SHADOWS
+     ======================================================================== */
+  --shadow-xs: 0 1px 2px rgba(28, 39, 60, 0.04);
+  --shadow-sm: 0 1px 3px rgba(28, 39, 60, 0.06), 0 1px 2px rgba(28, 39, 60, 0.03);
+  --shadow-md: 0 4px 6px -1px rgba(28, 39, 60, 0.06), 0 2px 4px -2px rgba(28, 39, 60, 0.03);
+  --shadow-lg: 0 10px 15px -3px rgba(28, 39, 60, 0.08), 0 4px 6px -4px rgba(28, 39, 60, 0.03);
+  --shadow-popover: 0 4px 16px rgba(28, 39, 60, 0.08), 0 1px 3px rgba(28, 39, 60, 0.05);
+  --shadow-drawer: 0 -4px 18px rgba(28, 39, 60, 0.06);
 
-  /* 12. Workspace Dimensions */
-  --topbar-height: 50px;
-  --sidebar-width: 284px;
-  --inspector-width: 340px;
+  /* ========================================================================
+     11. MOTION & TRANSITIONS
+     ======================================================================== */
+  --duration-fast: 120ms;
+  --duration-normal: 180ms;
+  --duration-slow: 240ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-linear: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* 13. Precision Light Compatibility Aliases */
-  --color-canvas: var(--bg-app);
-  --color-surface: var(--bg-panel);
-  --color-surface-hover: var(--bg-hover);
-  --color-surface-sunken: var(--bg-sunken);
-  --color-surface-elevated: var(--bg-elevated);
-  --color-border: var(--border-default);
-  --color-border-subtle: var(--border-subtle);
-  --color-border-strong: var(--border-strong);
-  --color-ink: var(--text-primary);
-  --color-ink-muted: var(--text-secondary);
-  --color-ink-subtle: var(--text-muted);
+  /* ========================================================================
+     12. WORKSPACE DIMENSIONS
+     ======================================================================== */
+  --topbar-height: 56px;
+  --sidebar-width: 264px;
+  --sidebar-min-width: 220px;
+  --sidebar-max-width: 360px;
+  --inspector-width: 328px;
+  --inspector-min-width: 280px;
+  --inspector-max-width: 420px;
+  --drawer-collapsed-height: 40px;
+  --drawer-expanded-height: clamp(240px, 35vh, 420px);
+
+  /* ========================================================================
+     13. BACKWARDS-COMPATIBILITY ALIASES
+     ======================================================================== */
+  --font-sans: var(--font-ui);
+  --font-serif: var(--font-ui);
+  --bg-app: var(--color-app);
+  --bg-panel: var(--color-panel);
+  --bg-subtle: var(--color-panel-secondary);
+  --bg-hover: var(--color-surface-hover);
+  --bg-active: var(--color-surface-active);
+  --bg-elevated: var(--color-panel);
+  --bg-sunken: var(--color-surface-sunken);
+  --bg-overlay: var(--color-overlay);
+  --text-primary: var(--color-text-primary);
+  --text-secondary: var(--color-text-secondary);
+  --text-muted: var(--color-text-muted);
+  --text-disabled: var(--color-text-disabled);
+  --text-inverse: var(--color-text-inverse);
+  --border-default: var(--color-border);
+  --border-subtle: var(--color-border-subtle);
+  --border-strong: var(--color-border-strong);
+  --border-focus: var(--color-border-focus);
+  --color-accent-subtle: var(--color-accent-soft);
+  --color-impact-subtle: var(--color-impact-soft);
+  --color-canvas: var(--color-app);
+  --color-surface: var(--color-panel);
+  --color-surface-hover: var(--color-surface-hover);
+  --color-surface-sunken: var(--color-surface-sunken);
+  --color-surface-elevated: var(--color-panel);
+  --color-ink: var(--color-text-primary);
+  --color-ink-muted: var(--color-text-secondary);
+  --color-ink-subtle: var(--color-text-muted);
   --color-forest: var(--color-accent);
   --color-forest-hover: var(--color-accent-hover);
-  --color-forest-tint: var(--color-accent-subtle);
+  --color-forest-tint: var(--color-accent-soft);
   --color-terracotta: var(--color-impact);
   --color-terracotta-hover: var(--color-impact-hover);
-  --color-terracotta-tint: var(--color-impact-subtle);
-  --font-serif: var(--font-sans);
+  --color-terracotta-tint: var(--color-impact-soft);
+  --shadow-palette: var(--shadow-popover);
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-normal: var(--duration-normal) var(--ease-standard);
+  --transition-smooth: var(--duration-slow) var(--ease-standard);
 }

@@ -196,6 +196,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="stat-sep">·</span>
             <span className="stat-value">{stats.edges}</span>
             <span className="stat-unit">edges</span>
+            <span className="stat-sep">·</span>
+            <span className="stat-value">{stats.symbols}</span>
+            <span className="stat-unit">symbols</span>
           </div>
         )}
 

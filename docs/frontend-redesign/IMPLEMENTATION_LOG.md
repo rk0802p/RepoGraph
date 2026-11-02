@@ -1,0 +1,95 @@
+# RepoGraph 2.0 — Implementation Roadmap & Execution Log
+
+**Document:** `docs/frontend-redesign/IMPLEMENTATION_LOG.md`  
+**Phase:** Complete System Specification (Phases 1 through 6)  
+**Workspace:** `apps/web`  
+**Date:** November 2026  
+**Status:** Authoritative Specification Approved — Ready for Phase 1 & 2 Execution
+
+---
+
+## 1. Authoritative Six-Phase Implementation Roadmap
+
+| Phase | Title | Scope Summary | Deliverables | Gate Criteria |
+| :---: | :--- | :--- | :--- | :--- |
+| **Phase 0** | **Audit & Baseline** | 4 audit documents, verified API contracts, verified test & build baseline. | Verified specification docs & baseline test run. | **DONE** (76 tests pass, build succeeds). |
+| **Phase 1** | **Design System & Shell** | Soft Precision tokens, global reset, 56px TopBar, 3-panel CSS grid layout. | `tokens.css`, `index.css`, `TopBar.tsx`, shell grid in `App.css`. | Checkpoint 1 screenshot at 1440×900, 0 test regressions. |
+| **Phase 2** | **Repository Explorer** | Searchable tree (28px rows, 16px indent), symbol search, real-time filtering, live counts. | `RepositoryExplorer.tsx`, `FileTree.tsx`. | Checkpoint 2 screenshot at 1440×900, accurate tree sync. |
+| **Phase 3** | **Dependency Atlas** | Cytoscape decoupling, 110–150px cards, 20px grid, directional edges, zoom controls. | `graphStyles.ts`, `graphLayouts.ts`, `DependencyAtlas.tsx`. | Checkpoint 3 screenshot, 100% graph semantic preservation. |
+| **Phase 4** | **Inspector & Drawer** | 2-col metric grid (Imports vs Deps vs Dependents), symbols grouping, responsive drawer clamp. | `InspectorPanel.tsx`, `AnalysisDrawer.tsx`. | Checkpoint 4 screenshot, accurate metrics & live counts. |
+| **Phase 5** | **Change Impact** | Real observed change-impact traversal (`/impact`), layered root/dependent styling, breadcrumbs. | Impact state handling, breadcrumbs, candidate tests. | Checkpoint 5 screenshot, verified reverse BFS path display. |
+| **Phase 6** | **Command Palette & Polish**| `cmdk` registry (560px), keyboard shortcuts, responsive refinement (1024–2560px), accessibility. | `CommandPalette.tsx`, final QA review & visual audit. | Checkpoint 6 final visual release, all tests pass. |
+
+---
+
+## 2. Phase 1 & Phase 2 Acceptance Criteria
+
+### Phase 1 Acceptance Criteria (Design System & Workspace Shell)
+1. **Visual Acceptance**:
+   - Background matches cool neutral grey-white (`#F6F7F9`).
+   - Panels render pure white (`#FFFFFF`) with crisp `1px solid #E6E9EF` borders.
+   - TopBar height is exactly `56px` with 3 sections: Left (30%), Center (40%, max 440px), Right (30%).
+   - Active repository in TopBar popover displays soft blue fill (`#EEF1FF`) and visible checkmark.
+   - Center search bar displays `"Search files, symbols, commands..."` and `⌘K` badge.
+   - Right stats pill displays live data: `{files} files · {edges} edges · {symbols} symbols`.
+2. **Layout & Functional Acceptance**:
+   - Workspace shell uses CSS Grid: Left Explorer `264px`, Center Canvas `1fr`, Right Inspector `328px`.
+   - `Alt + 1` smoothly collapses/expands the left rail (`264px` $\leftrightarrow$ `0px`) in 180ms without resetting the graph.
+   - `Alt + 2` smoothly collapses/expands the right rail (`328px` $\leftrightarrow$ `0px`) in 180ms without resetting the graph.
+   - Focus outline (`2px solid var(--color-border-focus)`) is visible on keyboard navigation.
+3. **Regression Acceptance**:
+   - Existing repository analysis, graph rendering, inspector content, and test suite (76 tests) continue to pass without errors.
+   - Production build (`npm -w web run build`) succeeds with zero errors.
+
+### Phase 2 Acceptance Criteria (Repository Explorer & Tree)
+1. **Visual Acceptance**:
+   - Header displays `EXPLORER Repository` with live metrics `{files} files · {symbols} symbols`.
+   - Tree rows are exactly `28px` high with `16px` indentation per directory level.
+   - Folder icons use outline Lucide icons (`Folder` / `FolderOpen`, 16px).
+   - Selected file row is highlighted with `#EEF1FF` background and `#4059D3` text.
+   - Dependency badges show the exact number of resolved outgoing dependencies (`file.dependencies.length`).
+2. **Functional Acceptance**:
+   - Search input matches file names, relative paths, and AST symbols in real time.
+   - Symbol match reveals the containing file and indicates the matching symbol.
+   - Parent folders of matching results expand automatically.
+   - Clearing search (button or `Escape`) restores previous folder expansion state.
+   - Arrow keys navigate visible rows; `Enter` opens/selects file; `Escape` clears search.
+   - Selecting a file updates `selectedFile` in `App.tsx`, highlighting the node in the canvas and updating the inspector.
+3. **Regression Acceptance**:
+   - Monorepo tests (76 passing) and production build pass with zero warnings.
+
+---
+
+## 3. Visual Checkpoint Evidence Log
+
+| Checkpoint | Target Phase | Viewport | Artifact Name | Description | Status |
+| :---: | :---: | :---: | :--- | :--- | :---: |
+| **Baseline** | Phase 0 | 1440 × 900 | `16_precision_desktop_overview.png` | Current application baseline before redesign | **Captured** |
+| **Checkpoint 1** | Phase 1 | 1440 × 900 | `checkpoint_01_shell_grid.png` | 56px TopBar, 3-panel CSS grid layout, panel toggles | **Captured** |
+| **Checkpoint 2** | Phase 2 | 1440 × 900 | `checkpoint_02_explorer_tree.png` | 264px Explorer, 28px tree rows, live counts, search filter | *Queued* |
+| **Checkpoint 3** | Phase 3 | 1440 × 900 | `checkpoint_03_dependency_atlas.png` | Decoupled Cytoscape, 110–150px cards, 20px grid, zoom bar | *Queued* |
+| **Checkpoint 4** | Phase 4 | 1440 × 900 | `checkpoint_04_inspector_drawer.png` | 2-col metric grid, symbol groups, responsive drawer clamp | *Queued* |
+| **Checkpoint 5** | Phase 5 | 1440 × 900 | `checkpoint_05_impact_workflow.png` | Observed impact traversal, layered root/dependent styling | *Queued* |
+| **Checkpoint 6** | Phase 6 | 1440 × 900 | `checkpoint_06_final_release.png` | Command palette registry, responsive polish, final release | *Queued* |
+
+---
+
+## 4. Phase 1 Verification & Gate Log
+
+- **Audit Date**: November 2026
+- **Test Suite**: 76/76 passing (71 API/shared tests + 5 Web helper tests)
+- **Production Build**: Succeeded (`tsc -b && vite build` clean, 0 errors)
+- **TopBar Dimensions**: Exactly 56px height, 3-section flex distribution (Left 30%, Center 40% max 440px, Right 30%)
+- **TopBar Popover**: Active repository highlights with `#EEF1FF` soft blue fill and `#526BE8` checkmark
+- **Stats Pill**: Verified live data display: `44 files · 89 edges · 177 symbols`
+- **Workspace CSS Grid**: `display: grid; grid-template-columns: auto 1fr auto;`
+  - Explorer Rail: 264px (`var(--sidebar-width)`)
+  - Dependency Atlas Canvas: 1fr (`822px` at 1440px viewport)
+  - Details Inspector: 328px (`var(--inspector-width)`)
+- **Panel Collapse Transitions**:
+  - Left rail collapse: `264px` $\rightarrow$ `0px` with 180ms cubic-bezier transition, canvas expands to `1086px`.
+  - Right rail collapse: `328px` $\rightarrow$ `0px` with 180ms cubic-bezier transition, canvas expands to `1150px`.
+- **Artifacts Saved**:
+  - `qa-artifacts/checkpoint_01_shell_grid.png` (218,299 bytes)
+  - `qa-artifacts/checkpoint_01_repo_dropdown.png` (229,753 bytes)
+- **Gate Status**: **PHASE 1 COMPLETE — PROCEEDING TO PHASE 2**

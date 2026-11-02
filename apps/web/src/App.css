@@ -20,13 +20,15 @@
 }
 
 .atlas-main-workspace {
-  display: flex;
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: 1fr;
   flex: 1;
   min-height: 0;
+  width: 100%;
   overflow: hidden;
   position: relative;
-  background-color: var(--bg-app);
+  background-color: var(--color-app);
 }
 
 /* ==========================================================================
@@ -51,7 +53,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
+  flex: 1 1 30%;
+  min-width: 0;
 }
 
 .brand-link {
@@ -298,10 +301,12 @@
 
 /* Center Section: Raycast-Style Command Trigger Bar */
 .topbar-center {
-  flex: 1;
-  max-width: 440px;
   display: flex;
+  align-items: center;
   justify-content: center;
+  flex: 1 1 40%;
+  max-width: 440px;
+  min-width: 0;
 }
 
 .search-trigger-bar {
@@ -358,8 +363,10 @@
 .topbar-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
-  flex-shrink: 0;
+  flex: 1 1 30%;
+  min-width: 0;
 }
 
 .stats-pill {
@@ -451,12 +458,171 @@
   margin-left: 2px;
 }
 
+.topbar-vertical-divider {
+  width: 1px;
+  height: 20px;
+  background-color: var(--color-border);
+  margin: 0 4px;
+}
+
+.panel-toggle-btn,
+.icon-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.panel-toggle-btn:hover,
+.icon-action-btn:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-primary);
+  border-color: var(--color-border);
+}
+
+.panel-toggle-btn.active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+  border-color: var(--color-accent-border);
+}
+
+/* ==========================================================================
+   SHARED UI PRIMITIVES
+   ========================================================================== */
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  height: 32px;
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.btn-primary:hover {
+  background-color: var(--color-accent-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  height: 32px;
+  background-color: var(--color-panel);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.btn-secondary:hover {
+  background-color: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  height: 32px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.btn-ghost:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+
+.badge-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background-color: var(--color-panel-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+}
+
+.badge-accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background-color: var(--color-accent-soft);
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-accent);
+}
+
+.badge-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background-color: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-success);
+}
+
+.badge-impact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background-color: var(--color-impact-soft);
+  border: 1px solid var(--color-impact-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-impact);
+}
+
 /* ==========================================================================
    3. LEFT RAIL: REPOSITORY EXPLORER (284px Precision Panel)
    ========================================================================== */
 
 .explorer-root {
   width: var(--sidebar-width);
+  min-width: 0;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -470,8 +636,10 @@
 
 .explorer-root.collapsed {
   width: 0 !important;
+  border-right-width: 0 !important;
   border-right-color: transparent !important;
   overflow: hidden;
+  pointer-events: none;
 }
 
 .explorer-header {
@@ -1002,6 +1170,7 @@
 /* Canvas Area */
 .atlas-canvas-container {
   flex: 1;
+  min-width: 0;
   position: relative;
   overflow: hidden;
   background-color: #FFFFFF;
@@ -1163,6 +1332,7 @@
 
 .inspector-root {
   width: var(--inspector-width);
+  min-width: 0;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1176,8 +1346,10 @@
 
 .inspector-root.collapsed {
   width: 0 !important;
+  border-left-width: 0 !important;
   border-left-color: transparent !important;
   overflow: hidden;
+  pointer-events: none;
 }
 
 .inspector-header {
