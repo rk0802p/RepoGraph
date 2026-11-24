@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Flame,
   ArrowRight,
+  RefreshCw,
 } from "lucide-react";
 import type { AnalyzedFile, RepositoryAnalysis } from "../../api";
 
@@ -31,6 +32,7 @@ interface CommandPaletteProps {
   onFitGraph: () => void;
   onOpenSourceModal: () => void;
   onOpenAbout: () => void;
+  onRescan?: () => void;
   initialMode?: "all" | "files";
 }
 
@@ -47,6 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onFitGraph,
   onOpenSourceModal,
   onOpenAbout,
+  onRescan,
   initialMode = "all",
 }) => {
   const [search, setSearch] = useState("");
@@ -64,7 +67,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return analysis?.files ?? [];
   }, [analysis]);
 
-  // Collect top symbols (up to 30 for snappy search)
+  // Collect top symbols (up to 50 for snappy search)
   const symbolsList = useMemo(() => {
     if (!analysis) return [];
     const list: Array<{ name: string; kind: string; file: AnalyzedFile; line: number }> = [];
@@ -94,15 +97,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       >
         <Command label="Command Palette" shouldFilter={true}>
           <div className="palette-input-wrapper">
-            <Search className="palette-search-icon" size={18} />
+            <Search className="palette-search-icon" size={17} />
             <Command.Input
               ref={inputRef}
               value={search}
               onValueChange={setSearch}
               placeholder={
                 initialMode === "files"
-                  ? "Go to file..."
-                  : "Search files, symbols, commands... (Esc to close)"
+                  ? "Jump to file..."
+                  : "Search commands, files, or symbols... (Esc to close)"
               }
               className="palette-input font-sans"
             />
@@ -116,18 +119,187 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <X size={14} />
               </button>
             )}
-            <kbd className="palette-kbd-shortcut">ESC</kbd>
+            <kbd className="palette-kbd-shortcut font-mono">ESC</kbd>
           </div>
 
           <Command.List className="palette-list">
-            <Command.Empty className="palette-empty">
-              No matching files, symbols, or commands found for &ldquo;{search}&rdquo;.
+            <Command.Empty className="palette-empty font-sans">
+              No matching commands, files, or symbols found for &ldquo;{search}&rdquo;.
             </Command.Empty>
 
-            {/* QUICK ACTIONS */}
-            <Command.Group heading="QUICK ACTIONS" className="palette-group">
-              {selectedFile && (
+            {/* 1. NAVIGATION & WORKSPACE */}
+            <Command.Group heading="NAVIGATION & WORKSPACE" className="palette-group">
+              <Command.Item
+                value="toggle repository explorer file tree sidebar alt+1"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onToggleSidebar();
+                }}
+              >
+                <div className="palette-item-icon">
+                  <FolderTree size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Toggle Repository Explorer</span>
+                  <span className="palette-item-sub">Expand or collapse left workspace file tree</span>
+                </div>
+                <div className="palette-item-meta">
+                  <kbd className="palette-shortcut-badge font-mono">Alt+1</kbd>
+                </div>
+              </Command.Item>
+
+              <Command.Item
+                value="toggle inspector code intelligence panel alt+2"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onToggleInspector();
+                }}
+              >
+                <div className="palette-item-icon">
+                  <SlidersHorizontal size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Toggle Inspector Rail</span>
+                  <span className="palette-item-sub">Expand or collapse right details inspector</span>
+                </div>
+                <div className="palette-item-meta">
+                  <kbd className="palette-shortcut-badge font-mono">Alt+2</kbd>
+                </div>
+              </Command.Item>
+
+              {onRescan && (
                 <Command.Item
+                  value="rescan refresh reload repository code analyze"
+                  className="palette-item"
+                  onSelect={() => {
+                    onClose();
+                    onRescan();
+                  }}
+                >
+                  <div className="palette-item-icon accent-blue">
+                    <RefreshCw size={15} />
+                  </div>
+                  <div className="palette-item-content">
+                    <span className="palette-item-title">Rescan Current Repository</span>
+                    <span className="palette-item-sub">Re-parse ASTs and recalculate graph dependencies</span>
+                  </div>
+                  <div className="palette-item-meta">
+                    <span className="palette-action-tag font-mono">Rescan</span>
+                  </div>
+                </Command.Item>
+              )}
+
+              <Command.Item
+                value="architecture guide system documentation about help"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onOpenAbout();
+                }}
+              >
+                <div className="palette-item-icon">
+                  <SlidersHorizontal size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Open Architectural Guide</span>
+                  <span className="palette-item-sub">View system documentation and keyboard shortcuts</span>
+                </div>
+                <div className="palette-item-meta">
+                  <span className="palette-action-tag font-mono">Docs</span>
+                </div>
+              </Command.Item>
+            </Command.Group>
+
+            {/* 2. GRAPH & ATLAS CONTROLS */}
+            <Command.Group heading="GRAPH & ATLAS" className="palette-group">
+              <Command.Item
+                value="fit graph center zoom view screen"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onFitGraph();
+                }}
+              >
+                <div className="palette-item-icon accent-blue">
+                  <Compass size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Fit Graph to Screen</span>
+                  <span className="palette-item-sub">Center and frame all dependency clusters in viewport</span>
+                </div>
+                <div className="palette-item-meta">
+                  <CornerDownLeft size={13} className="palette-enter-icon" />
+                </div>
+              </Command.Item>
+
+              <Command.Item
+                value="switch layout hierarchical dagre top-to-bottom"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onSelectLayout("dagre");
+                }}
+              >
+                <div className="palette-item-icon">
+                  <Layout size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Rearrange (Hierarchical Dagre)</span>
+                  <span className="palette-item-sub">Top-to-bottom architectural import flow</span>
+                </div>
+                <div className="palette-item-meta">
+                  <span className="palette-action-tag font-mono">Layout</span>
+                </div>
+              </Command.Item>
+
+              <Command.Item
+                value="switch layout radial hubs concentric degree centrality"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onSelectLayout("concentric");
+                }}
+              >
+                <div className="palette-item-icon">
+                  <Layers size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Rearrange (Concentric Degree)</span>
+                  <span className="palette-item-sub">Rings ordered by architectural coupling centrality</span>
+                </div>
+                <div className="palette-item-meta">
+                  <span className="palette-action-tag font-mono">Layout</span>
+                </div>
+              </Command.Item>
+
+              <Command.Item
+                value="switch layout force-directed cose physics organic cluster"
+                className="palette-item"
+                onSelect={() => {
+                  onClose();
+                  onSelectLayout("cose");
+                }}
+              >
+                <div className="palette-item-icon">
+                  <GitBranch size={15} />
+                </div>
+                <div className="palette-item-content">
+                  <span className="palette-item-title">Rearrange (Force-Directed COSE)</span>
+                  <span className="palette-item-sub">Physics-based organic dependency clustering</span>
+                </div>
+                <div className="palette-item-meta">
+                  <span className="palette-action-tag font-mono">Layout</span>
+                </div>
+              </Command.Item>
+            </Command.Group>
+
+            {/* 3. CONTEXTUAL FILE ACTIONS */}
+            {selectedFile && (
+              <Command.Group heading="SELECTED FILE ACTIONS" className="palette-group">
+                <Command.Item
+                  value={`trace change impact blast radius ${selectedFile.path}`}
                   className="palette-item"
                   onSelect={() => {
                     onClose();
@@ -139,19 +311,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   </div>
                   <div className="palette-item-content">
                     <span className="palette-item-title">
-                      Trace change impact for &ldquo;{selectedFile.path.split("/").pop()}&rdquo;
+                      Analyze Change Impact for &ldquo;{selectedFile.path.split("/").pop()}&rdquo;
                     </span>
                     <span className="palette-item-sub font-mono">{selectedFile.path}</span>
                   </div>
                   <div className="palette-item-meta">
-                    <span className="palette-action-tag">Impact Analysis</span>
+                    <span className="palette-action-tag accent-orange-tag font-mono">Impact Analysis</span>
                     <CornerDownLeft size={13} className="palette-enter-icon" />
                   </div>
                 </Command.Item>
-              )}
 
-              {selectedFile && (
                 <Command.Item
+                  value={`preview source code viewer ${selectedFile.path}`}
                   className="palette-item"
                   onSelect={() => {
                     onClose();
@@ -162,155 +333,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     <Code2 size={15} />
                   </div>
                   <div className="palette-item-content">
-                    <span className="palette-item-title">Preview source code</span>
+                    <span className="palette-item-title">Preview Source Code</span>
                     <span className="palette-item-sub font-mono">{selectedFile.path}</span>
                   </div>
                   <div className="palette-item-meta">
-                    <span className="palette-action-tag">Viewer</span>
+                    <span className="palette-action-tag font-mono">Source Viewer</span>
                     <CornerDownLeft size={13} className="palette-enter-icon" />
                   </div>
                 </Command.Item>
-              )}
+              </Command.Group>
+            )}
 
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onFitGraph();
-                }}
-              >
-                <div className="palette-item-icon accent-blue">
-                  <Compass size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Fit graph view to screen</span>
-                  <span className="palette-item-sub">Center and frame all dependency clusters</span>
-                </div>
-                <div className="palette-item-meta">
-                  <CornerDownLeft size={13} className="palette-enter-icon" />
-                </div>
-              </Command.Item>
-
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onOpenAbout();
-                }}
-              >
-                <div className="palette-item-icon">
-                  <SlidersHorizontal size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">RepoGraph architecture & guide</span>
-                  <span className="palette-item-sub">View system documentation and keyboard shortcuts</span>
-                </div>
-                <div className="palette-item-meta">
-                  <CornerDownLeft size={13} className="palette-enter-icon" />
-                </div>
-              </Command.Item>
-            </Command.Group>
-
-            {/* GRAPH LAYOUTS */}
-            <Command.Group heading="LAYOUTS & VIEWS" className="palette-group">
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onSelectLayout("dagre");
-                }}
-              >
-                <div className="palette-item-icon">
-                  <Layout size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Switch layout: Hierarchical (Dagre)</span>
-                  <span className="palette-item-sub">Top-to-bottom architectural flow</span>
-                </div>
-                <div className="palette-item-meta">
-                  <CornerDownLeft size={13} className="palette-enter-icon" />
-                </div>
-              </Command.Item>
-
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onSelectLayout("concentric");
-                }}
-              >
-                <div className="palette-item-icon">
-                  <Layers size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Switch layout: Radial Hubs (Concentric)</span>
-                  <span className="palette-item-sub">Clusters nodes by dependency degree centrality</span>
-                </div>
-                <div className="palette-item-meta">
-                  <CornerDownLeft size={13} className="palette-enter-icon" />
-                </div>
-              </Command.Item>
-
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onSelectLayout("cose");
-                }}
-              >
-                <div className="palette-item-icon">
-                  <GitBranch size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Switch layout: Force-Directed (COSE)</span>
-                  <span className="palette-item-sub">Physics-based organic cluster layout</span>
-                </div>
-                <div className="palette-item-meta">
-                  <CornerDownLeft size={13} className="palette-enter-icon" />
-                </div>
-              </Command.Item>
-
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onToggleSidebar();
-                }}
-              >
-                <div className="palette-item-icon">
-                  <FolderTree size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Toggle repository explorer rail</span>
-                  <span className="palette-item-sub">Show/hide workspace file tree</span>
-                </div>
-                <div className="palette-item-meta">
-                  <kbd className="palette-shortcut-badge">Alt+1</kbd>
-                </div>
-              </Command.Item>
-
-              <Command.Item
-                className="palette-item"
-                onSelect={() => {
-                  onClose();
-                  onToggleInspector();
-                }}
-              >
-                <div className="palette-item-icon">
-                  <SlidersHorizontal size={15} />
-                </div>
-                <div className="palette-item-content">
-                  <span className="palette-item-title">Toggle inspector panel</span>
-                  <span className="palette-item-sub">Show/hide right details inspector</span>
-                </div>
-                <div className="palette-item-meta">
-                  <kbd className="palette-shortcut-badge">Alt+2</kbd>
-                </div>
-              </Command.Item>
-            </Command.Group>
-
-            {/* FILES (INSTANT JUMP) */}
-            <Command.Group heading={`FILES (${filesList.length})`} className="palette-group">
+            {/* 4. WORKSPACE FILES */}
+            <Command.Group heading={`WORKSPACE FILES (${filesList.length})`} className="palette-group">
               {filesList.map((file) => {
                 const base = file.path.split("/").pop() ?? file.path;
                 const isSelected = selectedFile?.path === file.path;
@@ -331,7 +366,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <div className="palette-file-header">
                         <span className="palette-item-title font-medium">{base}</span>
                         {file.symbols.length > 0 && (
-                          <span className="palette-item-badge">
+                          <span className="palette-item-badge font-mono">
                             {file.symbols.length} symbols
                           </span>
                         )}
@@ -347,10 +382,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               })}
             </Command.Group>
 
-            {/* AST SYMBOLS */}
+            {/* 5. AST SYMBOLS */}
             {symbolsList.length > 0 && (
-              <Command.Group heading={`SYMBOLS (${symbolsList.length})`} className="palette-group">
-                {symbolsList.slice(0, 40).map((sym, idx) => (
+              <Command.Group heading={`AST SYMBOLS (${symbolsList.length})`} className="palette-group">
+                {symbolsList.slice(0, 50).map((sym, idx) => (
                   <Command.Item
                     key={`${sym.file.path}-${sym.name}-${idx}`}
                     value={`${sym.name} ${sym.kind} ${sym.file.path}`}
@@ -366,7 +401,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     <div className="palette-item-content">
                       <div className="palette-file-header">
                         <span className="palette-item-title font-mono font-medium">{sym.name}</span>
-                        <span className="palette-kind-tag">{sym.kind}</span>
+                        <span className={`palette-kind-tag kind-${sym.kind} font-mono`}>{sym.kind}</span>
                       </div>
                       <span className="palette-item-sub font-mono">
                         {sym.file.path}:{sym.line}
@@ -384,13 +419,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <div className="palette-footer">
             <div className="palette-footer-actions">
               <span className="palette-footer-item">
-                <kbd>↑</kbd> <kbd>↓</kbd> navigate
+                <kbd className="palette-kbd font-mono">↑</kbd> <kbd className="palette-kbd font-mono">↓</kbd> navigate
               </span>
               <span className="palette-footer-item">
-                <kbd>↵</kbd> select
+                <kbd className="palette-kbd font-mono">↵</kbd> select
               </span>
               <span className="palette-footer-item">
-                <kbd>esc</kbd> close
+                <kbd className="palette-kbd font-mono">esc</kbd> close
               </span>
             </div>
             <div className="palette-footer-brand font-mono">

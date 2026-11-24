@@ -351,6 +351,10 @@ export function App() {
           setIsAboutOpen(true);
           setIsPaletteOpen(false);
         }}
+        onRescan={() => {
+          setIsPaletteOpen(false);
+          performAnalysis(repositoryPath);
+        }}
         initialMode={paletteMode}
       />
 
