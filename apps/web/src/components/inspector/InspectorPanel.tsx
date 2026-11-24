@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Code2,
   Copy,
@@ -10,6 +10,7 @@ import {
   Compass,
   AlertCircle,
   Package,
+  FlaskConical,
 } from "lucide-react";
 import type {
   AnalyzedFile,
@@ -58,6 +59,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onToggleSourceModal,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
+
+  // Auto-switch to impact tab when impactReport arrives
+  useEffect(() => {
+    if (impactReport) {
+      setActiveTab("impact");
+    }
+  }, [impactReport]);
   const [internalSourceModalOpen, setInternalSourceModalOpen] = useState(false);
   const showSourceModal =
     externalSourceModalOpen !== undefined ? externalSourceModalOpen : internalSourceModalOpen;
@@ -134,6 +142,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     return groups;
   }, [selectedFile]);
+
+  // Impact status relative to current selected file
+  const isRootChangedFile = Boolean(
+    impactReport && selectedFile && impactReport.changedFile === selectedFile.path
+  );
+  const impactedItemForThisFile = useMemo(() => {
+    if (!impactReport || !selectedFile || isRootChangedFile) return null;
+    return impactReport.impactedFiles.find((f) => f.path === selectedFile.path) ?? null;
+  }, [impactReport, selectedFile, isRootChangedFile]);
+
+  const hasImpactForThisFile = Boolean(isRootChangedFile || impactedItemForThisFile);
+
+  // Candidate tests in blast radius
+  const candidateTests = useMemo(() => {
+    if (!impactReport) return [];
+    return impactReport.impactedFiles.filter((item) => isTestFile(item.path));
+  }, [impactReport]);
 
   function handleCopyPath() {
     if (selectedFile) {
@@ -252,9 +277,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     );
   }
 
-  const hasImpactForThisFile =
-    impactReport && impactReport.changedFile === selectedFile.path;
-
   return (
     <aside className={`inspector-root ${collapsed ? "collapsed" : ""}`}>
       {/* 1. FILE HEADER */}
@@ -291,32 +313,56 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         </div>
 
-        {/* Change Impact Analysis CTA */}
-        <div className="inspector-cta-bar">
-          <button
-            type="button"
-            className={`impact-cta-btn ${hasImpactForThisFile ? "active" : ""}`}
-            onClick={onAnalyzeImpact}
-            disabled={impactLoading}
-          >
-            {impactLoading ? (
-              <>
-                <span className="mini-spinner" />
-                <span>Tracing Impact...</span>
-              </>
-            ) : hasImpactForThisFile ? (
-              <>
-                <Flame size={14} />
-                <span>Impact Traced ({impactReport.totalImpactedFiles} files)</span>
-              </>
-            ) : (
-              <>
-                <Flame size={14} />
-                <span>Analyze Change Impact</span>
-              </>
-            )}
-          </button>
-        </div>
+        {/* Change Impact Analysis CTA / Dependent Status Card */}
+        {impactedItemForThisFile ? (
+          <div className="impact-dependent-card">
+            <div className="dependent-card-header">
+              <span className="impact-badge-dependent font-mono">
+                {impactedItemForThisFile.relationship.toUpperCase()} DEPENDENT ({impactedItemForThisFile.distance})
+              </span>
+              <button
+                type="button"
+                className="jump-root-btn font-mono"
+                onClick={() => {
+                  const rootObj = analysis?.files.find((f) => f.path === impactReport?.changedFile);
+                  if (rootObj) onSelectFile(rootObj);
+                }}
+                title="Jump to root of change in graph"
+              >
+                Root Change →
+              </button>
+            </div>
+            <p className="dependent-card-desc font-mono">
+              In blast radius of {getFileName(impactReport!.changedFile)}
+            </p>
+          </div>
+        ) : (
+          <div className="inspector-cta-bar">
+            <button
+              type="button"
+              className={`impact-cta-btn ${isRootChangedFile ? "active" : ""}`}
+              onClick={onAnalyzeImpact}
+              disabled={impactLoading}
+            >
+              {impactLoading ? (
+                <>
+                  <span className="mini-spinner" />
+                  <span>Tracing Impact...</span>
+                </>
+              ) : isRootChangedFile ? (
+                <>
+                  <Flame size={14} />
+                  <span>Impact Traced ({impactReport!.totalImpactedFiles} files)</span>
+                </>
+              ) : (
+                <>
+                  <Flame size={14} />
+                  <span>Analyze Change Impact</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
         {impactError && (
           <div className="impact-error-toast font-mono">
@@ -411,7 +457,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </div>
 
-            {hasImpactForThisFile && (
+            {isRootChangedFile && impactReport && (
               <div className="impact-overview-card">
                 <div className="impact-card-header">
                   <span className="impact-card-title">Change Impact Propagation</span>
@@ -423,6 +469,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   Changes to this file statically propagate to{" "}
                   <strong>{impactReport.directDependents} direct</strong> and{" "}
                   <strong>{impactReport.transitiveDependents} transitive</strong> dependents.
+                  {candidateTests.length > 0 && (
+                    <> Identified <strong>{candidateTests.length} candidate test{candidateTests.length > 1 ? "s" : ""}</strong> at risk.</>
+                  )}
+                </p>
+              </div>
+            )}
+
+            {impactedItemForThisFile && impactReport && (
+              <div className="impact-overview-card dependent-card">
+                <div className="impact-card-header">
+                  <span className="impact-card-title">Impact Propagation Dependent</span>
+                  <span className="impact-card-badge font-mono">
+                    Distance {impactedItemForThisFile.distance}
+                  </span>
+                </div>
+                <p className="impact-card-desc">
+                  This file is a <strong>{impactedItemForThisFile.relationship}</strong> dependent affected by changes in{" "}
+                  <strong>{getFileName(impactReport.changedFile)}</strong>.
                 </p>
               </div>
             )}
@@ -551,8 +615,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         )}
 
         {/* TAB 5: IMPACT */}
-        {activeTab === "impact" && hasImpactForThisFile && (
+        {activeTab === "impact" && impactReport && (
           <div className="tab-pane">
+            {/* Root Change Banner */}
+            <div className="impact-root-banner">
+              <div className="banner-top">
+                <span className="impact-root-badge font-mono">ROOT CHANGE</span>
+                <span className="impact-root-file font-mono">{getFileName(impactReport.changedFile)}</span>
+                {!isRootChangedFile && (
+                  <button
+                    type="button"
+                    className="jump-root-btn font-mono"
+                    onClick={() => {
+                      const rootObj = analysis?.files.find((f) => f.path === impactReport.changedFile);
+                      if (rootObj) onSelectFile(rootObj);
+                    }}
+                    title="Jump to root of change"
+                  >
+                    View Root →
+                  </button>
+                )}
+              </div>
+              <span className="impact-root-path font-mono">{impactReport.changedFile}</span>
+            </div>
+
+            {/* Impact Blast Radius Metric Tiles */}
             <div className="impact-stats-row">
               <div className="metric-tile">
                 <span className="metric-label">DIRECT</span>
@@ -562,36 +649,95 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <span className="metric-label">TRANSITIVE</span>
                 <span className="metric-value font-mono">{impactReport.transitiveDependents}</span>
               </div>
+              <div className="metric-tile">
+                <span className="metric-label">TESTS AT RISK</span>
+                <span className="metric-value font-mono">{candidateTests.length}</span>
+              </div>
             </div>
 
-            <ul className="impact-chain-list">
-              {impactReport.impactedFiles.map((item) => (
-                <li key={item.path} className="impact-chain-item">
-                  <div className="impact-item-header">
-                    <span className="impact-file-name font-mono">{getFileName(item.path)}</span>
-                    <span className={`impact-distance-badge ${item.relationship} font-mono`}>
-                      {item.relationship === "direct" ? "Direct (1)" : `Transitive (${item.distance})`}
-                    </span>
-                  </div>
-                  <span className="impact-chain-path font-mono">{item.path}</span>
-                  <div className="impact-chain-breadcrumbs font-mono">
-                    {item.dependencyChain.map((p, idx) => (
-                      <React.Fragment key={`${p}-${idx}`}>
-                        <span>{getFileName(p)}</span>
-                        {idx < item.dependencyChain.length - 1 && <span className="chain-sep">→</span>}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="inspect-impact-btn font-mono"
-                    onClick={() => onInspectImpactedFile(item)}
-                  >
-                    Inspect in Atlas →
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {/* Candidate Tests to Re-Run Section */}
+            {candidateTests.length > 0 ? (
+              <div className="inspector-section candidate-tests-section">
+                <div className="candidate-tests-header">
+                  <FlaskConical size={13} className="text-amber" />
+                  <span className="section-label">CANDIDATE TESTS TO RE-RUN</span>
+                  <span className="candidate-tests-count font-mono">{candidateTests.length}</span>
+                </div>
+                <ul className="candidate-tests-list">
+                  {candidateTests.map((t) => (
+                    <li key={t.path} className="candidate-test-item">
+                      <div className="candidate-test-info">
+                        <span className="candidate-test-badge font-mono">TEST</span>
+                        <span className="candidate-test-name font-mono">{getFileName(t.path)}</span>
+                        <span className={`impact-distance-badge ${t.relationship} font-mono`}>
+                          D{t.distance}
+                        </span>
+                      </div>
+                      <span className="candidate-test-path font-mono">{t.path}</span>
+                      <button
+                        type="button"
+                        className="jump-btn font-mono"
+                        onClick={() => onInspectImpactedFile(t)}
+                        title="Focus test file in atlas"
+                      >
+                        Inspect <ArrowUpRight size={12} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="candidate-tests-empty font-mono">
+                <span>No automated test files directly in this blast radius.</span>
+              </div>
+            )}
+
+            {/* Impacted Propagation Chains */}
+            <div className="inspector-section">
+              <span className="section-label">IMPACT PROPAGATION PATHS ({impactReport.totalImpactedFiles})</span>
+              <ul className="impact-chain-list">
+                {impactReport.impactedFiles.map((item) => {
+                  const isCurrentSelected = item.path === selectedFile?.path;
+                  return (
+                    <li key={item.path} className={`impact-chain-item ${isCurrentSelected ? "active-item" : ""}`}>
+                      <div className="impact-item-header">
+                        <span className="impact-file-name font-mono">{getFileName(item.path)}</span>
+                        <span className={`impact-distance-badge ${item.relationship} font-mono`}>
+                          {item.relationship === "direct" ? "Direct (1)" : `Transitive (${item.distance})`}
+                        </span>
+                      </div>
+                      <span className="impact-chain-path font-mono">{item.path}</span>
+                      <div className="impact-chain-breadcrumbs font-mono">
+                        {item.dependencyChain.map((p, idx) => {
+                          const chainFile = analysis?.files.find((f) => f.path === p);
+                          const isStepSelected = p === selectedFile?.path;
+                          return (
+                            <React.Fragment key={`${p}-${idx}`}>
+                              <button
+                                type="button"
+                                className={`chain-node-btn ${isStepSelected ? "active" : ""}`}
+                                onClick={() => chainFile && onSelectFile(chainFile)}
+                                title={`Focus ${p} in graph`}
+                              >
+                                {getFileName(p)}
+                              </button>
+                              {idx < item.dependencyChain.length - 1 && <span className="chain-sep">→</span>}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className="inspect-impact-btn font-mono"
+                        onClick={() => onInspectImpactedFile(item)}
+                      >
+                        Inspect in Atlas →
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </div>
         )}
       </div>

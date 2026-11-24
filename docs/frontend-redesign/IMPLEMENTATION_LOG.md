@@ -186,3 +186,36 @@
   - `qa-artifacts/checkpoint_04_symbol_grouping.png` (194,080 bytes)
   - `qa-artifacts/checkpoint_04_drawer_scan_health.png` (161,931 bytes)
 - **Gate Status**: **PHASE 4 COMPLETE — PROCEEDING TO PHASE 5**
+
+---
+
+## 8. Phase 5 Verification & Gate Log
+
+- **Audit Date**: November 2026
+- **Test Suite**: 76/76 passing (71 API/shared tests + 5 Web helper tests)
+- **Production Build**: Succeeded (`tsc -b && vite build` clean, 0 errors in 3.93s)
+- **Change Impact Workflow & Traversal Highlights**:
+  - Verified real reverse-BFS impact traversal via `POST /api/repositories/impact`.
+  - For target file `services/api/src/services/repositoryScanner.ts`:
+    - Total affected files: 19
+    - Direct dependents: 6
+    - Transitive dependents: 13
+    - Candidate automated tests at risk: 6
+  - **Layered Cytoscape Visual Semantics**:
+    - Root change node: Emphasized with burnt orange `#E87942` border, warm tinted background (`#FFF8F4`), and bold contrast.
+    - Direct dependent nodes: Crisp teal `#269B79` styling (`var(--color-success)`).
+    - Transitive dependent nodes: Secondary violet/accent stroke (`#8973D5`).
+    - Impact paths: Traversal edges highlighted in saturated orange (`#E87942`) with 2.2px stroke; non-impact elements subtly dimmed to 0.18 opacity.
+  - **Inspector Impact Tab & Navigation**:
+    - Dedicated `Impact (19)` tab automatically activated on impact calculation.
+    - Overview metrics row: `DIRECT: 6`, `TRANSITIVE: 13`, `TESTS AT RISK: 6`.
+    - **Candidate Tests to Re-Run Section**:
+      - Identifies unit/integration test files in the blast radius: `importResolver.test.ts` (D1), `repositoryScanner.test.ts` (D1), `dependencyGraph.test.ts` (D2), `impactAndParserEdgeCases.test.ts` (D2), `repositoryAnalyzer.test.ts` (D2), `api.test.ts` (D4).
+      - Quick "Inspect →" actions jump directly to candidate tests in the graph.
+    - **Interactive Breadcrumb Navigation**:
+      - Clickable chain pills (`.chain-node-btn`) allow navigating multi-hop paths (e.g. `repositoryScanner.ts → benchmark.ts`).
+      - Clicking any impacted file in the chain or canvas retains the impact radius context, renders the dependent banner (`DIRECT DEPENDENT (1)`), and provides a `Root Change →` button to jump back.
+- **Artifacts Saved**:
+  - `qa-artifacts/checkpoint_05_impact_workflow.png` (176,552 bytes)
+  - `qa-artifacts/checkpoint_05_impact_breadcrumbs.png` (179,800 bytes)
+- **Gate Status**: **PHASE 5 COMPLETE — PROCEEDING TO PHASE 6**

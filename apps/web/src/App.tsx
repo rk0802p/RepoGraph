@@ -167,7 +167,16 @@ export function App() {
   // Handle file selection
   function handleSelectFile(file: AnalyzedFile | null) {
     if (selectedFile?.path !== file?.path) {
-      clearImpactState();
+      if (
+        impactReport &&
+        file &&
+        (impactReport.changedFile === file.path ||
+          impactReport.impactedFiles.some((f) => f.path === file.path))
+      ) {
+        // Keep impact report active so user can navigate within the blast radius!
+      } else {
+        clearImpactState();
+      }
     }
     setSelectedFile(file);
   }

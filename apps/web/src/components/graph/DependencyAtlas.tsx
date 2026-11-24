@@ -127,6 +127,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     cyRef.current = cy;
+    if (typeof window !== "undefined") {
+      (window as any).__cy = cy;
+    }
 
     // Track zoom percentage
     cy.on("zoom", () => {
@@ -162,6 +165,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       cy.destroy();
       if (cyRef.current === cy) {
         cyRef.current = null;
+        if (typeof window !== "undefined" && (window as any).__cy === cy) {
+          (window as any).__cy = null;
+        }
       }
     };
   }, [elements, layoutName]);
@@ -211,6 +217,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
           const importer = chain[i + 1];
           if (dep && importer) {
             pathEdgeKeys.add(`${importer}\u0000${dep}`);
+            pathEdgeKeys.add(`${dep}\u0000${importer}`);
           }
         }
       }

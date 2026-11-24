@@ -2466,6 +2466,201 @@
   text-decoration: underline;
 }
 
+/* Phase 5: Change Impact Workflow Enhancements */
+.impact-dependent-card {
+  padding: 8px 10px;
+  background-color: var(--color-impact-subtle);
+  border: 1px solid var(--color-impact-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dependent-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.impact-badge-dependent {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--color-impact);
+}
+
+.jump-root-btn {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: var(--bg-panel);
+  border: 1px solid var(--color-accent-border);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.jump-root-btn:hover {
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+}
+
+.dependent-card-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.impact-root-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background-color: var(--color-impact-subtle);
+  border: 1px solid var(--color-impact-border);
+  border-radius: var(--radius-sm);
+}
+
+.banner-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.impact-root-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  background-color: var(--color-impact);
+  color: #FFFFFF;
+  border-radius: var(--radius-xs);
+}
+
+.impact-root-file {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.candidate-tests-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background-color: #F8FAFC;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.candidate-tests-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.candidate-tests-count {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--color-accent);
+  background-color: var(--color-accent-subtle);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  margin-left: auto;
+}
+
+.candidate-tests-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+}
+
+.candidate-test-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background-color: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  gap: 6px;
+}
+
+.candidate-test-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.candidate-test-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  background-color: var(--color-success-subtle);
+  color: var(--color-success);
+  border-radius: var(--radius-xs);
+  flex-shrink: 0;
+}
+
+.candidate-test-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.candidate-test-path {
+  font-size: 10px;
+  color: var(--text-muted);
+  display: none;
+}
+
+.candidate-tests-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+
+.chain-node-btn {
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 1px 5px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.chain-node-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--color-accent);
+  border-color: var(--color-accent-border);
+}
+
+.chain-node-btn.active {
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+  border-color: var(--color-accent);
+}
+
+.impact-chain-item.active-item {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-subtle);
+}
+
+.text-amber {
+  color: #D99037;
+}
+
 /* ==========================================================================
    6. BOTTOM ANALYSIS DRAWER (Precision Collapsible Drawer)
    ========================================================================== */
