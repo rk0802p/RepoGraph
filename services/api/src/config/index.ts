@@ -33,7 +33,7 @@ export const DEFAULT_DEV_DATABASE_URL =
   'postgresql://repograph:repograph_secret@localhost:5432/repograph_db';
 export const DEFAULT_DEV_REDIS_URL = 'redis://localhost:6379';
 
-function resolveMonorepoRoot(startDir: string): string {
+export function findMonorepoRoot(startDir: string): string {
   let curr = path.resolve(startDir);
   while (true) {
     if (
@@ -168,7 +168,7 @@ export function parseAndValidateConfig(
   }
 
   // 7. Validate Workspace Root
-  const monorepoRoot = resolveMonorepoRoot(process.cwd());
+  const monorepoRoot = findMonorepoRoot(process.cwd());
   const repositoryWorkspace = rawEnv.REPOSITORY_WORKSPACE
     ? path.resolve(rawEnv.REPOSITORY_WORKSPACE)
     : monorepoRoot;

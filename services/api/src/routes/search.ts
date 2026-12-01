@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import type { SearchResponse, SearchResultItem, SearchMode, SymbolKind } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
-import { analyzeRepository } from '../services/repositoryAnalyzer.js';
+import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 
 export const searchRouter = Router();
 
@@ -39,7 +39,7 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
     const query = ((req.query.q as string) || '').trim().toLowerCase();
     const mode = (req.query.mode as SearchMode) || 'hybrid';
 
-    const analysis = await analyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
     const results: SearchResultItem[] = [];
 
     for (const file of analysis.files) {

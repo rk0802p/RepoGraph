@@ -9,11 +9,11 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev:api & npm run dev:web",
+    "dev": "node -e \"const { spawn } = require('node:child_process'); const a = spawn('npm', ['run', 'dev:api'], { stdio: 'inherit', shell: true }); const b = spawn('npm', ['run', 'dev:web'], { stdio: 'inherit', shell: true }); const stop = () => { a.kill(); b.kill(); process.exit(0); }; process.on('SIGINT', stop); process.on('SIGTERM', stop);\"",
     "dev:api": "npm --workspace=api run dev",
     "dev:web": "npm --workspace=web run dev",
-    "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm --workspace=@repograph/shared-types run build && npm --workspace=api run build && npm --workspace=web run build",
+    "typecheck": "npm --workspace=@repograph/shared-types run build && npm --workspace=@repograph/shared-types run typecheck && npm --workspace=api run typecheck && npm --workspace=web run build",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "benchmark": "tsx scripts/benchmark.ts",

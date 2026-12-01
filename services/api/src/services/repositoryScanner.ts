@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config/index.js";
 
@@ -7,6 +7,8 @@ export type SourceFile = {
   language: string;
   extension: string;
 };
+
+const DEFAULT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const SUPPORTED_EXTENSIONS: Record<string, string> = {
   ".js": "JavaScript",
@@ -21,9 +23,14 @@ const IGNORED_DIRECTORIES = new Set([
   ".git",
   ".next",
   ".nuxt",
+  ".turbo",
+  ".vite",
+  ".cache",
   "node_modules",
   "dist",
   "build",
+  "out",
+  "target",
   "coverage",
   ".venv",
   "__pycache__",
@@ -32,6 +39,7 @@ const IGNORED_DIRECTORIES = new Set([
 export interface ScanOptions {
   maxFiles?: number;
   maxDepth?: number;
+  maxFileSizeBytes?: number;
 }
 
 export async function scanRepository(
@@ -43,6 +51,7 @@ export async function scanRepository(
 
   const maxFiles = options.maxFiles ?? config.limits.maxFiles;
   const maxDepth = options.maxDepth ?? config.limits.maxDepth;
+  const maxFileSizeBytes = options.maxFileSizeBytes ?? DEFAULT_MAX_FILE_SIZE_BYTES;
 
   async function walk(
     currentDirectory: string,
@@ -84,6 +93,15 @@ export async function scanRepository(
       const language = SUPPORTED_EXTENSIONS[extension];
 
       if (!language) {
+        continue;
+      }
+
+      try {
+        const fileStats = await stat(absolutePath);
+        if (fileStats.size > maxFileSizeBytes) {
+          continue;
+        }
+      } catch {
         continue;
       }
 

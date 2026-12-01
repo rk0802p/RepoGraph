@@ -1,21 +1,8 @@
 import path from "node:path";
-import type { WorkspacePackageInfo } from "@repograph/shared-types";
+import type { WorkspacePackageInfo, ResolvedImport, CodeImport } from "@repograph/shared-types";
 import type { SourceFile } from "./repositoryScanner.js";
-import type { CodeImport } from "./codeParser.js";
 
-export type ResolvedImport = {
-  source: string;
-  startLine: number;
-  resolvedPath: string | null;
-  resolutionMethod?:
-    | "ast_relative"
-    | "monorepo_workspace"
-    | "static_asset"
-    | "external_package"
-    | "unresolved";
-  isReExport?: boolean;
-  isDynamic?: boolean;
-};
+export type { ResolvedImport };
 
 const EXTENSIONS = [
   ".ts",

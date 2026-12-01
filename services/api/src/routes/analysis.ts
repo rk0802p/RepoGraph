@@ -1,28 +1,37 @@
 import { Router, Request, Response } from 'express';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import type {
-  ImpactAnalysisReport,
-  AssistantQueryResponse,
-  ImpactFinding,
-  CodeSymbol,
-  AssistantCitation,
+import {
+  isTestFile,
+  type ImpactAnalysisReport,
+  type AssistantQueryResponse,
+  type ImpactFinding,
+  type IndexedSymbol,
+  type AssistantCitation,
+  type SymbolKind,
 } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
-import { analyzeRepository } from '../services/repositoryAnalyzer.js';
+import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { buildDependencyGraph } from '../services/dependencyGraph.js';
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 
 export const analysisRouter = Router();
 
-function isTestPath(filePath: string): boolean {
-  const norm = filePath.replace(/\\/g, '/').toLowerCase();
-  return (
-    norm.includes('.test.') ||
-    norm.includes('.spec.') ||
-    norm.includes('/tests/') ||
-    norm.includes('/__tests__/')
-  );
+function mapSymbolKind(kind: string): SymbolKind {
+  switch (kind) {
+    case 'function':
+      return 'function';
+    case 'class':
+      return 'class';
+    case 'interface':
+      return 'interface';
+    case 'type':
+      return 'type_alias';
+    case 'variable':
+      return 'variable';
+    default:
+      return 'function';
+  }
 }
 
 // Extract changed file paths from standard Unified Git Diff output
@@ -61,7 +70,7 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
       return;
     }
 
-    const analysis = await analyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
 
     // Filter stopwords to extract meaningful search keywords and word stems
     const stopWords = new Set(['what', 'where', 'how', 'when', 'is', 'the', 'a', 'an', 'in', 'to', 'for', 'of', 'and', 'or', 'does', 'do', 'can', 'before', 'after']);
@@ -199,41 +208,42 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
     const specifiedFile = (req.body?.file as string) || '';
 
     // Determine target file to analyze
-    let changedFiles = specifiedFile ? [specifiedFile] : extractChangedFilesFromDiff(diffText);
+    const changedFiles = specifiedFile.trim()
+      ? [specifiedFile.trim()]
+      : extractChangedFilesFromDiff(diffText);
 
-    const analysis = await analyzeRepository(resolved.rootDirectory, resolved.repository);
-    const depGraph = buildDependencyGraph(analysis.files);
-
-    // If no changed file was identified, pick the first non-test file as a fallback
-    if (changedFiles.length === 0 || !depGraph.nodes.some((n) => n.path === changedFiles[0])) {
-      const candidate = analysis.files.find((f) => !isTestPath(f.path) && f.symbols.length > 0) || analysis.files[0];
-      if (candidate) {
-        changedFiles = [candidate.path];
-      }
+    if (changedFiles.length === 0) {
+      res.status(400).json({
+        error: 'A target file path in "file" or a valid unified git diff in "diffText" is required.',
+      });
+      return;
     }
 
-    const primaryChangedFile = changedFiles[0] || 'services/api/src/services/codeParser.ts';
-    const impactResult = analyzeChangeImpact(depGraph, primaryChangedFile);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const depGraph = buildDependencyGraph(analysis.files);
 
-    const changedFileObj = analysis.files.find((f) => f.path === primaryChangedFile);
-    const changedSymbols: CodeSymbol[] = (changedFileObj?.symbols || []).map((s) => ({
-      id: `sym:${primaryChangedFile}:${s.name}`,
-      fileId: primaryChangedFile,
-      revisionId: 'HEAD',
-      name: s.name,
-      qualifiedName: `${primaryChangedFile}::${s.name}`,
-      kind: 'function',
-      span: { startLine: s.startLine, startColumn: 0, endLine: s.endLine, endColumn: 0 },
-      isExported: true,
-    }));
+    const primaryChangedFile = changedFiles[0];
+    const impactResult = analyzeChangeImpact(depGraph, primaryChangedFile);
 
     if (!impactResult.success) {
       res.status(404).json({ error: impactResult.error });
       return;
     }
 
+    const changedFileObj = analysis.files.find((f) => f.path === primaryChangedFile);
+    const changedSymbols: IndexedSymbol[] = (changedFileObj?.symbols || []).map((s) => ({
+      id: `sym:${primaryChangedFile}:${s.name}`,
+      fileId: primaryChangedFile,
+      revisionId: 'HEAD',
+      name: s.name,
+      qualifiedName: `${primaryChangedFile}::${s.name}`,
+      kind: mapSymbolKind(s.kind),
+      span: { startLine: s.startLine, startColumn: 0, endLine: s.endLine, endColumn: 0 },
+      isExported: true,
+    }));
+
     const findings: ImpactFinding[] = impactResult.report.impactedFiles.map((f, idx) => {
-      const isTest = isTestPath(f.path);
+      const isTest = isTestFile(f.path);
       const isDirect = f.relationship === 'direct';
 
       return {

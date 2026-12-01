@@ -232,7 +232,8 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
 
   // If not in registered map, try to resolve as a directory name
   if (!repo) {
-    const resolved = await resolveRepository(repoId);
+    const registered = registeredRepositories.get(repoId);
+    const resolved = await resolveRepository(registered ? registered.name : repoId);
     if (!('error' in resolved)) {
       repo = {
         id: repoId,
@@ -286,67 +287,61 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
 
 // POST /api/repositories/:id/index
 repositoriesRouter.post('/:id/index', async (req: Request, res: Response) => {
-  const repoId = req.params.id as string;
-  const repo = registeredRepositories.get(repoId);
-
-  if (!repo && repoId !== 'repo-sample-01') {
-    res.status(404).json({ error: 'Repository not found' });
-    return;
-  }
-
-  const requestedSha = req.body?.commitSha || 'latest';
-  const requestedBranch = req.body?.branch || 'main';
-
-  let totalFiles = 0;
-  let totalSymbols = 0;
-  let totalEdges = 0;
-  let scanId: string | undefined;
-
   try {
+    const repoId = req.params.id as string;
+    const repo = registeredRepositories.get(repoId);
+
+    if (!repo && repoId !== 'repo-sample-01') {
+      res.status(404).json({ error: 'Repository not found' });
+      return;
+    }
+
+    const requestedSha = req.body?.commitSha || 'latest';
+    const requestedBranch = req.body?.branch || 'main';
+
     const targetPath = repo ? repo.name : repoId;
     const resolved = await resolveRepository(targetPath);
-    if (!('error' in resolved)) {
-      const analysis = await analyzeRepository(
-        resolved.rootDirectory,
-        resolved.repository,
-        {
-          repositoryId: repoId,
-          workspacePackages: 'workspacePackages' in resolved ? resolved.workspacePackages : undefined,
-          commitSha: requestedSha,
-          branch: requestedBranch,
-        }
-      );
-      totalFiles = analysis.totalFiles;
-      totalSymbols = analysis.summary.totalSymbols;
-      totalEdges = analysis.summary.totalEdges;
-      scanId = analysis.scanId;
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
     }
-  } catch {
-    // Fallback if full analysis cannot complete
+
+    const analysis = await analyzeRepository(
+      resolved.rootDirectory,
+      resolved.repository,
+      {
+        repositoryId: repoId,
+        workspacePackages: 'workspacePackages' in resolved ? resolved.workspacePackages : undefined,
+        commitSha: requestedSha,
+        branch: requestedBranch,
+      }
+    );
+
+    const newRevision: RepositoryRevision = {
+      id: `rev-${Date.now()}`,
+      repositoryId: repoId,
+      commitSha: requestedSha,
+      branch: requestedBranch,
+      status: 'ready',
+      progressPercent: 100,
+      indexedAt: new Date().toISOString(),
+      totalFiles: analysis.totalFiles,
+      totalSymbols: analysis.summary.totalSymbols,
+      totalEdges: analysis.summary.totalEdges,
+    };
+
+    const existing = registeredRevisions.get(repoId) || [];
+    registeredRevisions.set(repoId, [newRevision, ...existing]);
+
+    res.status(202).json({
+      message: 'Indexing completed successfully',
+      jobId: `job-${Date.now()}`,
+      revision: newRevision,
+      ...(analysis.scanId ? { scanId: analysis.scanId } : {}),
+    });
+  } catch (error) {
+    handleRepositoryError(error, res, 'Repository indexing');
   }
-
-  const newRevision: RepositoryRevision = {
-    id: `rev-${Date.now()}`,
-    repositoryId: repoId,
-    commitSha: requestedSha,
-    branch: requestedBranch,
-    status: 'ready',
-    progressPercent: 100,
-    indexedAt: new Date().toISOString(),
-    totalFiles,
-    totalSymbols,
-    totalEdges,
-  };
-
-  const existing = registeredRevisions.get(repoId) || [];
-  registeredRevisions.set(repoId, [newRevision, ...existing]);
-
-  res.status(202).json({
-    message: 'Indexing completed successfully',
-    jobId: `job-${Date.now()}`,
-    revision: newRevision,
-    ...(scanId ? { scanId } : {}),
-  });
 });
 
 // GET /api/repositories/:id/snapshots
@@ -387,7 +382,8 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
       return;
     }
 
-    const resolved = await resolveRepository(repoId);
+    const registered = registeredRepositories.get(repoId);
+    const resolved = await resolveRepository(registered ? registered.name : repoId);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;

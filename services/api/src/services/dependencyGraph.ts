@@ -1,34 +1,12 @@
-import type { AnalyzedFile } from "./repositoryAnalyzer.js";
+import type {
+  AnalyzedFile,
+  EdgeEvidence,
+  DependencyNode,
+  DependencyEdge,
+  DependencyGraph,
+} from "@repograph/shared-types";
 
-export type EdgeEvidence = {
-  specifier: string;
-  line: number;
-};
-
-export type DependencyNode = {
-  id: string;
-  path: string;
-  language: string;
-  extension: string;
-  package?: string;
-};
-
-export type DependencyEdge = {
-  id: string;
-  source: string;
-  target: string;
-  importSource: string;
-  startLine: number;
-  relationType: "IMPORTS" | "EXPORTS_FROM" | "DYNAMIC_IMPORT";
-  resolutionMethod: "ast_relative" | "monorepo_workspace" | "tsconfig_alias" | "heuristic";
-  confidence: "observed" | "likely";
-  evidence: EdgeEvidence;
-};
-
-export type DependencyGraph = {
-  nodes: DependencyNode[];
-  edges: DependencyEdge[];
-};
+export type { EdgeEvidence, DependencyNode, DependencyEdge, DependencyGraph };
 
 export function buildDependencyGraph(
   files: AnalyzedFile[]

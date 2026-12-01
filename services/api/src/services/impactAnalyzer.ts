@@ -2,23 +2,11 @@
 import type {
   DependencyEdge,
   DependencyGraph,
-} from "./dependencyGraph.js";
+  ImpactedFile,
+  ChangeImpactReport,
+} from "@repograph/shared-types";
 
-export type ImpactedFile = {
-  path: string;
-  distance: number;
-  relationship: "direct" | "transitive";
-  dependencyChain: string[];
-  importLine: number;
-};
-
-export type ChangeImpactReport = {
-  changedFile: string;
-  totalImpactedFiles: number;
-  directDependents: number;
-  transitiveDependents: number;
-  impactedFiles: ImpactedFile[];
-};
+export type { ImpactedFile, ChangeImpactReport };
 
 export type ImpactAnalysisResult =
   | {

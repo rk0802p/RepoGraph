@@ -18,8 +18,6 @@ interface TopBarProps {
   availableRepos: RepositoryItem[];
   health: ApiHealth | null;
   apiError: string | null;
-  searchQuery: string;
-  onSearchChange: (query: string) => void;
   stats?: {
     files: number;
     edges: number;
@@ -41,8 +39,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   availableRepos,
   health,
   apiError,
-  searchQuery: _searchQuery,
-  onSearchChange: _onSearchChange,
   stats,
   onOpenAbout,
   onOpenPalette,

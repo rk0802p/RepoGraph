@@ -36,8 +36,7 @@ export function App() {
   const [impactError, setImpactError] = useState<string | null>(null);
   const impactRequestId = useRef(0);
 
-  // Global search & modal state
-  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  // Modal state
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isSourceModalOpen, setIsSourceModalOpen] = useState(false);
 
@@ -244,8 +243,6 @@ export function App() {
         availableRepos={availableRepos}
         health={health}
         apiError={apiError}
-        searchQuery={globalSearchQuery}
-        onSearchChange={setGlobalSearchQuery}
         stats={repositoryStats}
         onOpenAbout={() => setIsAboutOpen(true)}
         onOpenPalette={(mode) => {
@@ -287,7 +284,6 @@ export function App() {
           impactReport={impactReport}
           onClearImpact={clearImpactState}
           loading={loading}
-          globalSearchQuery={globalSearchQuery}
           activeLayout={activeLayout}
           onLayoutChange={setActiveLayout}
           fitTrigger={fitTrigger}

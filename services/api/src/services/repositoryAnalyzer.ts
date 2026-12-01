@@ -1,7 +1,16 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { WorkspacePackageInfo } from "@repograph/shared-types";
+import type {
+  WorkspacePackageInfo,
+  AnalyzedFile,
+  AnalysisSummary,
+  RepositoryAnalysis,
+  DependencyGraph,
+  ResolvedImport,
+} from "@repograph/shared-types";
+
+export type { AnalyzedFile, AnalysisSummary, RepositoryAnalysis };
 
 import {
   scanRepository,
@@ -13,41 +22,15 @@ import {
 } from "./codeParser.js";
 import {
   resolveImports,
-  type ResolvedImport,
 } from "./importResolver.js";
 import {
   buildDependencyGraph,
-  type DependencyGraph,
 } from "./dependencyGraph.js";
 import {
   discoverWorkspacePackages,
   getRepositoryFingerprint,
 } from "./workspaceResolver.js";
 import { snapshotStore } from "./snapshotStore.js";
-
-export type AnalyzedFile = SourceFile &
-  ParsedCode & {
-    resolvedImports: ResolvedImport[];
-    dependencies: string[];
-  };
-
-export type AnalysisSummary = {
-  totalFiles: number;
-  totalSymbols: number;
-  totalEdges: number;
-  crossPackageEdges: number;
-  parseErrors: number;
-  languages: Record<string, number>;
-};
-
-export type RepositoryAnalysis = {
-  scanId: string;
-  repository: string;
-  totalFiles: number;
-  files: AnalyzedFile[];
-  graph: DependencyGraph;
-  summary: AnalysisSummary;
-};
 
 export interface AnalyzeOptions {
   repositoryId?: string;
@@ -174,4 +157,42 @@ export async function analyzeRepository(
     graph,
     summary,
   };
+}
+
+/**
+ * Returns a cached RepositoryAnalysis if (rootDirectory, workingTreeFingerprint) matches
+ * a valid Git commit SHA in snapshotStore; otherwise runs analyzeRepository().
+ */
+export async function getOrAnalyzeRepository(
+  rootDirectory: string,
+  repositoryName: string,
+  options: AnalyzeOptions = {}
+): Promise<RepositoryAnalysis> {
+  const fingerprint =
+    options.commitSha
+      ? { commitSha: options.commitSha, branch: options.branch ?? "main" }
+      : await getRepositoryFingerprint(rootDirectory);
+
+  if (fingerprint.commitSha && fingerprint.commitSha !== "HEAD") {
+    const cached = snapshotStore.getByFingerprint(
+      rootDirectory,
+      fingerprint.commitSha
+    );
+    if (cached) {
+      return {
+        scanId: cached.scanId,
+        repository: cached.repositoryName,
+        totalFiles: cached.summary.totalFiles,
+        files: cached.files,
+        graph: cached.graph,
+        summary: cached.summary,
+      };
+    }
+  }
+
+  return analyzeRepository(rootDirectory, repositoryName, {
+    ...options,
+    commitSha: fingerprint.commitSha,
+    branch: fingerprint.branch,
+  });
 }

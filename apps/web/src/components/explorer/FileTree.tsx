@@ -6,6 +6,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import type { AnalyzedFile } from "../../api";
+import { isTestFile } from "@repograph/shared-types";
 
 export interface FileTreeProps {
   files: AnalyzedFile[];
@@ -34,15 +35,6 @@ interface FlattenedRow {
   isDirectory: boolean;
   depth: number;
   node: TreeNode;
-}
-
-function isTestFile(filePath: string): boolean {
-  const norm = filePath.replace(/\\/g, "/").toLowerCase();
-  const base = norm.split("/").pop() ?? norm;
-  return (
-    /\.(test|spec)\.[^.]+$/i.test(base) ||
-    /(^|\/)(__tests__|tests?)(\/|$)/i.test(norm)
-  );
 }
 
 function getLanguageBadge(ext: string): { label: string; badgeClass: string } {

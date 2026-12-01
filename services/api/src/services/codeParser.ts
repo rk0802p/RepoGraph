@@ -1,20 +1,9 @@
 import Parser from "tree-sitter";
 import JavaScript from "tree-sitter-javascript";
 import TypeScript from "@sengac/tree-sitter-typescript";
+import type { CodeSymbol, CodeImport } from "@repograph/shared-types";
 
-export type CodeSymbol = {
-  name: string;
-  kind: "function" | "class" | "interface" | "type" | "variable";
-  startLine: number;
-  endLine: number;
-};
-
-export type CodeImport = {
-  source: string;
-  startLine: number;
-  isReExport?: boolean;
-  isDynamic?: boolean;
-};
+export type { CodeSymbol, CodeImport };
 
 export type ParsedCode = {
   symbols: CodeSymbol[];

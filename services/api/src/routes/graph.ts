@@ -1,7 +1,13 @@
 import { Router, Request, Response } from 'express';
-import type { GraphNeighborhood, CodeSymbol, GraphEdge, SymbolKind } from '@repograph/shared-types';
+import {
+  isTestFile,
+  type GraphNeighborhood,
+  type IndexedSymbol,
+  type GraphEdge,
+  type SymbolKind,
+} from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
-import { analyzeRepository } from '../services/repositoryAnalyzer.js';
+import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { buildDependencyGraph } from '../services/dependencyGraph.js';
 
 export const graphRouter = Router();
@@ -23,16 +29,6 @@ function mapSymbolKind(kind: string): SymbolKind {
   }
 }
 
-function isTestPath(filePath: string): boolean {
-  const norm = filePath.replace(/\\/g, '/').toLowerCase();
-  return (
-    norm.includes('.test.') ||
-    norm.includes('.spec.') ||
-    norm.includes('/tests/') ||
-    norm.includes('/__tests__/')
-  );
-}
-
 // GET /api/repositories/:id/graph
 graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
   try {
@@ -47,16 +43,16 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     const requestedSymbolId = (req.query.symbolId as string) || '';
     const depth = Math.max(1, Math.min(5, Number(req.query.depth) || 2));
 
-    // Analyze repository with real Tree-sitter parser
-    const analysis = await analyzeRepository(resolved.rootDirectory, resolved.repository);
+    // Analyze repository with real Tree-sitter parser (using fingerprint cache when available)
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
     const depGraph = buildDependencyGraph(analysis.files);
 
-    const allSymbols: CodeSymbol[] = [];
+    const allSymbols: IndexedSymbol[] = [];
     const allEdges: GraphEdge[] = [];
 
-    // Map analyzed files and AST symbols to CodeSymbol models
+    // Map analyzed files and AST symbols to IndexedSymbol models
     for (const file of analysis.files) {
-      const isTest = isTestPath(file.path);
+      const isTest = isTestFile(file.path);
       const fileSymbolId = `file:${file.path}`;
 
       allSymbols.push({
@@ -105,7 +101,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
 
     // Map resolved imports to GraphEdges
     for (const edge of depGraph.edges) {
-      const isTest = isTestPath(edge.source);
+      const isTest = isTestFile(edge.source);
       allEdges.push({
         id: `edge:${edge.source}:${edge.target}:${edge.startLine}`,
         revisionId: 'HEAD',

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { realpath, stat, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import type { WorkspacePackageInfo } from '@repograph/shared-types';
-import { config } from '../config/index.js';
+import { config, findMonorepoRoot } from '../config/index.js';
 
 export type RepositoryResolution =
   | {
@@ -18,20 +18,7 @@ export type RepositoryResolution =
       workspacePackages?: Map<string, WorkspacePackageInfo>;
     };
 
-export function findMonorepoRoot(startDir: string): string {
-  let curr = path.resolve(startDir);
-  while (true) {
-    if (existsSync(path.join(curr, '.git')) || existsSync(path.join(curr, 'package.json'))) {
-      if (existsSync(path.join(curr, 'services')) && existsSync(path.join(curr, 'apps'))) {
-        return curr;
-      }
-    }
-    const parent = path.dirname(curr);
-    if (parent === curr) break;
-    curr = parent;
-  }
-  return path.resolve(startDir);
-}
+export { findMonorepoRoot };
 
 /**
  * Checks if candidate path is strictly inside or equal to the parent root directory.

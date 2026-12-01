@@ -1,113 +1,40 @@
+import type {
+  ApiHealth,
+  CodeSymbol,
+  CodeImport,
+  ResolvedImport,
+  AnalyzedFile,
+  EdgeEvidence,
+  DependencyNode,
+  DependencyEdge,
+  DependencyGraph,
+  AnalysisSummary,
+  RepositoryAnalysis,
+  ImpactedFile,
+  ChangeImpactReport,
+  FileContentResponse,
+  SavedImpactReport,
+} from "@repograph/shared-types";
+
+export type {
+  ApiHealth,
+  CodeSymbol,
+  CodeImport,
+  ResolvedImport,
+  AnalyzedFile,
+  EdgeEvidence,
+  DependencyNode,
+  DependencyEdge,
+  DependencyGraph,
+  AnalysisSummary,
+  RepositoryAnalysis,
+  ImpactedFile,
+  ChangeImpactReport,
+  FileContentResponse,
+  SavedImpactReport,
+};
+
 const API_URL = import.meta.env.VITE_API_URL ?? "";
-
-export type ApiHealth = {
-  status: string;
-  message: string;
-  timestamp: string;
-};
-
-export type CodeSymbol = {
-  name: string;
-  kind: "function" | "class" | "interface" | "type" | "variable";
-  startLine: number;
-  endLine: number;
-};
-
-export type CodeImport = {
-  source: string;
-  startLine: number;
-  isReExport?: boolean;
-  isDynamic?: boolean;
-};
-
-export type ResolvedImport = CodeImport & {
-  resolvedPath: string | null;
-  resolutionMethod?:
-    | "ast_relative"
-    | "monorepo_workspace"
-    | "static_asset"
-    | "external_package"
-    | "unresolved";
-};
-
-export type AnalyzedFile = {
-  path: string;
-  language: string;
-  extension: string;
-  symbols: CodeSymbol[];
-  imports: CodeImport[];
-  resolvedImports: ResolvedImport[];
-  dependencies: string[];
-};
-
-export type EdgeEvidence = {
-  specifier: string;
-  line: number;
-};
-
-export type DependencyNode = {
-  id: string;
-  path: string;
-  language: string;
-  extension: string;
-  package?: string;
-};
-
-export type DependencyEdge = {
-  id?: string;
-  source: string;
-  target: string;
-  importSource: string;
-  startLine: number;
-  relationType?: "IMPORTS" | "EXPORTS_FROM" | "DYNAMIC_IMPORT";
-  resolutionMethod?:
-    | "ast_relative"
-    | "monorepo_workspace"
-    | "tsconfig_alias"
-    | "heuristic";
-  confidence?: "observed" | "likely" | "uncertain";
-  evidence?: EdgeEvidence;
-};
-
-export type DependencyGraph = {
-  nodes: DependencyNode[];
-  edges: DependencyEdge[];
-};
-
-export type AnalysisSummary = {
-  totalFiles: number;
-  totalSymbols: number;
-  totalEdges: number;
-  crossPackageEdges: number;
-  parseErrors: number;
-  languages: Record<string, number>;
-};
-
-export type RepositoryAnalysis = {
-  scanId?: string;
-  repository: string;
-  totalFiles: number;
-  files: AnalyzedFile[];
-  graph: DependencyGraph;
-  summary?: AnalysisSummary;
-};
-
-export type ImpactedFile = {
-  path: string;
-  distance: number;
-  relationship: "direct" | "transitive";
-  dependencyChain: string[];
-  importLine: number;
-};
-
-export type FileContentResponse = {
-  repository: string;
-  path: string;
-  content: string;
-  lines: number;
-  sizeBytes: number;
-  extension: string;
-};
 
 export type RepositoryItem = {
   id: string;
@@ -121,15 +48,6 @@ export type RepositoryItem = {
 export type RepositoriesListResponse = {
   repositories: RepositoryItem[];
   total: number;
-};
-
-export type ChangeImpactReport = {
-  repository: string;
-  changedFile: string;
-  totalImpactedFiles: number;
-  directDependents: number;
-  transitiveDependents: number;
-  impactedFiles: ImpactedFile[];
 };
 
 async function request<T>(

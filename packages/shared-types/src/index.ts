@@ -93,7 +93,7 @@ export interface SourceSpan {
   endColumn: number;
 }
 
-export interface CodeSymbol {
+export interface IndexedSymbol {
   id: string;
   fileId: string;
   revisionId: string;
@@ -151,7 +151,7 @@ export interface GraphEdge {
 export interface GraphNeighborhood {
   rootSymbolId: string;
   depth: number;
-  nodes: CodeSymbol[];
+  nodes: IndexedSymbol[];
   edges: GraphEdge[];
   metadata: {
     truncated: boolean;
@@ -237,7 +237,7 @@ export interface ImpactAnalysisReport {
     mediumImpactCount: number;
     needsInspectionCount: number;
   };
-  changedSymbols: CodeSymbol[];
+  changedSymbols: IndexedSymbol[];
   findings: ImpactFinding[];
   limitations: string[];
 }
@@ -300,4 +300,136 @@ export interface ScanSnapshot {
   workingTreeFingerprint: string;
   summary: ScanSnapshotSummary;
   limitations: string[];
+}
+
+// ==========================================
+// 7. V0.1 / 2.0 UI & ANALYSIS PIPELINE DTOS
+// ==========================================
+
+export interface ApiHealth {
+  status: string;
+  service: string;
+  uptimeSeconds: number;
+  timestamp: string;
+}
+
+export interface CodeSymbol {
+  name: string;
+  kind: 'function' | 'class' | 'interface' | 'type' | 'variable';
+  startLine: number;
+  endLine: number;
+}
+
+export interface CodeImport {
+  source: string;
+  startLine: number;
+  isReExport?: boolean;
+  isDynamic?: boolean;
+}
+
+export interface ResolvedImport extends CodeImport {
+  resolvedPath: string | null;
+  resolutionMethod?:
+    | 'ast_relative'
+    | 'monorepo_workspace'
+    | 'static_asset'
+    | 'external_package'
+    | 'unresolved';
+}
+
+export interface AnalyzedFile {
+  path: string;
+  language: string;
+  extension: string;
+  symbols: CodeSymbol[];
+  imports: CodeImport[];
+  resolvedImports: ResolvedImport[];
+  dependencies: string[];
+  parseError?: string;
+}
+
+export interface DependencyNode {
+  id: string;
+  path: string;
+  language: string;
+  extension: string;
+  package?: string;
+}
+
+export interface DependencyEdge {
+  id: string;
+  source: string;
+  target: string;
+  importSource: string;
+  startLine: number;
+  relationType: 'IMPORTS' | 'EXPORTS_FROM' | 'DYNAMIC_IMPORT';
+  resolutionMethod: 'ast_relative' | 'monorepo_workspace' | 'tsconfig_alias' | 'heuristic';
+  confidence: 'observed' | 'likely' | 'uncertain';
+  evidence: EdgeEvidence;
+}
+
+export interface DependencyGraph {
+  nodes: DependencyNode[];
+  edges: DependencyEdge[];
+}
+
+export interface AnalysisSummary {
+  totalFiles: number;
+  totalSymbols: number;
+  totalEdges: number;
+  crossPackageEdges: number;
+  parseErrors: number;
+  languages: Record<string, number>;
+}
+
+export interface RepositoryAnalysis {
+  scanId: string;
+  repository: string;
+  totalFiles: number;
+  files: AnalyzedFile[];
+  graph: DependencyGraph;
+  summary: AnalysisSummary;
+}
+
+export interface ImpactedFile {
+  path: string;
+  distance: number;
+  relationship: 'direct' | 'transitive';
+  dependencyChain: string[];
+  importLine: number;
+}
+
+export interface ChangeImpactReport {
+  repository?: string;
+  changedFile: string;
+  totalImpactedFiles: number;
+  directDependents: number;
+  transitiveDependents: number;
+  impactedFiles: ImpactedFile[];
+}
+
+export interface FileContentResponse {
+  repository: string;
+  path: string;
+  content: string;
+  lines: number;
+  sizeBytes: number;
+  extension: string;
+}
+
+export interface SavedImpactReport {
+  id: string;
+  repositoryId: string;
+  repositoryName: string;
+  createdAt: string;
+  report: ChangeImpactReport;
+}
+
+export function isTestFile(filePath: string): boolean {
+  const norm = filePath.replace(/\\/g, '/').toLowerCase();
+  const base = norm.split('/').pop() ?? norm;
+  return (
+    /\.(test|spec)\.[^.]+$/i.test(base) ||
+    /(^|\/)(__tests__|tests?)(\/|$)/i.test(norm)
+  );
 }
