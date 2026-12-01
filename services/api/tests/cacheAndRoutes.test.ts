@@ -1,0 +1,291 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import type { DependencyGraph, AnalyzedFile } from '@repograph/shared-types';
+import { createApp } from '../src/app.js';
+import { snapshotStore, type StoredScanRecord } from '../src/services/snapshotStore.js';
+import { findMonorepoRoot } from '../src/config/index.js';
+
+function makeDummyRecord(index: number): StoredScanRecord {
+  const padded = String(index).padStart(2, '0');
+  const emptyGraph: DependencyGraph = {
+    nodes: [],
+    edges: [],
+    metrics: { totalNodes: 0, totalEdges: 0, crossPackageEdges: 0 },
+  };
+  const emptyFiles: AnalyzedFile[] = [];
+
+  return {
+    scanId: `scan-${padded}`,
+    repositoryId: `repo-${padded}`,
+    repositoryName: `repo-${padded}`,
+    rootDirectory: `/virtual/repos/repo-${padded}`,
+    workingTreeFingerprint: `sha-${padded}`,
+    branch: 'main',
+    createdAt: new Date(1700000000000 + index * 1000).toISOString(),
+    summary: {
+      totalFiles: 0,
+      totalSymbols: 0,
+      totalImports: 0,
+      resolvedDependencies: 0,
+      externalDependencies: 0,
+      unresolvedImports: 0,
+      parseErrors: 0,
+    },
+    graph: emptyGraph,
+    files: emptyFiles,
+  };
+}
+
+describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
+  it('evicts the least-recently-used snapshot when capacity (20) is exceeded and cleans up indexes', () => {
+    snapshotStore.clear();
+
+    try {
+      for (let i = 1; i <= 20; i++) {
+        snapshotStore.save(makeDummyRecord(i));
+      }
+      assert.equal(snapshotStore.list().length, 20);
+
+      // Refresh scan-01 via getByFingerprint so scan-02 becomes the LRU entry
+      const refreshed = snapshotStore.getByFingerprint('/virtual/repos/repo-01', 'sha-01');
+      assert.ok(refreshed, 'Expected scan-01 to be present before eviction');
+
+      // Saving a 21st snapshot should evict scan-02, not scan-01
+      snapshotStore.save(makeDummyRecord(21));
+
+      assert.equal(snapshotStore.list().length, 20);
+      assert.ok(snapshotStore.getById('scan-01'), 'Refreshed scan-01 should remain cached');
+      assert.equal(snapshotStore.getById('scan-02'), undefined, 'LRU scan-02 should be evicted');
+      assert.equal(
+        snapshotStore.getByFingerprint('/virtual/repos/repo-02', 'sha-02'),
+        undefined,
+        'Evicted snapshot fingerprint index should be removed'
+      );
+      assert.equal(
+        snapshotStore.getLatest('repo-02'),
+        undefined,
+        'Evicted snapshot latestByRepo index should be removed'
+      );
+      assert.ok(snapshotStore.getById('scan-21'), 'Newly saved scan-21 should be present');
+    } finally {
+      snapshotStore.clear();
+    }
+  });
+
+  it('reuses cached snapshots across graph, search, ask, and impact-analysis and invalidates on fingerprint change', async () => {
+    snapshotStore.clear();
+    const monorepoRoot = findMonorepoRoot(process.cwd());
+    const tempRepoDir = await mkdtemp(path.join(monorepoRoot, '.tmp-phase5-cache-'));
+    const repoRelPath = path.basename(tempRepoDir);
+
+    const server = http.createServer(createApp());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      await mkdir(path.join(tempRepoDir, '.git', 'refs', 'heads'), { recursive: true });
+      await mkdir(path.join(tempRepoDir, 'src'), { recursive: true });
+      await writeFile(path.join(tempRepoDir, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+      await writeFile(path.join(tempRepoDir, '.git', 'refs', 'heads', 'main'), '1111111abcdef\n', 'utf8');
+
+      await writeFile(
+        path.join(tempRepoDir, 'src', 'a.ts'),
+        'export function alphaHelper(): string {\n  return "alpha";\n}\n',
+        'utf8'
+      );
+      await writeFile(
+        path.join(tempRepoDir, 'src', 'b.ts'),
+        'import { alphaHelper } from "./a";\nexport function runB(): string {\n  return alphaHelper();\n}\n',
+        'utf8'
+      );
+
+      // 1. Initial GET /:id/graph populates snapshotStore
+      const graphRes1 = await fetch(`${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/graph`);
+      assert.equal(graphRes1.status, 200);
+      const graphBody1 = (await graphRes1.json()) as { nodes: unknown[]; edges: unknown[] };
+      // 2 files + 2 exported functions = 4 graph nodes; 2 DEFINES + 1 IMPORTS = 3 edges
+      assert.equal(graphBody1.nodes.length, 4);
+      assert.equal(graphBody1.edges.length, 3);
+      assert.equal(snapshotStore.list(repoRelPath).length, 1);
+
+      // 2. Subsequent GET /:id/search reuses cached snapshot (still 1 snapshot)
+      const searchRes1 = await fetch(
+        `${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/search?q=alphaHelper`
+      );
+      assert.equal(searchRes1.status, 200);
+      const searchBody1 = (await searchRes1.json()) as { results: Array<{ symbolName: string }> };
+      assert.ok(searchBody1.results.some((r) => r.symbolName === 'alphaHelper'));
+      assert.equal(snapshotStore.list(repoRelPath).length, 1);
+
+      // 3. Subsequent POST /:id/ask reuses cached snapshot
+      const askRes1 = await fetch(`${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'Where is alphaHelper defined?' }),
+      });
+      assert.equal(askRes1.status, 200);
+      const askBody1 = (await askRes1.json()) as { confidence: string; citations: Array<{ filePath: string }> };
+      assert.equal(askBody1.confidence, 'observed');
+      assert.ok(askBody1.citations.some((c) => c.filePath === 'src/a.ts'));
+      assert.equal(snapshotStore.list(repoRelPath).length, 1);
+
+      // 4. Subsequent POST /:id/impact-analysis reuses cached snapshot
+      const impactRes1 = await fetch(
+        `${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/impact-analysis`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: 'src/a.ts' }),
+        }
+      );
+      assert.equal(impactRes1.status, 200);
+      const impactBody1 = (await impactRes1.json()) as { findings: Array<{ targetFilePath: string }> };
+      assert.equal(impactBody1.findings.length, 1);
+      assert.equal(impactBody1.findings[0].targetFilePath, 'src/b.ts');
+      assert.equal(snapshotStore.list(repoRelPath).length, 1);
+
+      // 5. Mutate source and git commit SHA fingerprint -> cache miss & re-analysis
+      await writeFile(
+        path.join(tempRepoDir, 'src', 'a.ts'),
+        'export function betaHelper(): string {\n  return "beta";\n}\n',
+        'utf8'
+      );
+      await writeFile(path.join(tempRepoDir, '.git', 'refs', 'heads', 'main'), '2222222fedcba\n', 'utf8');
+
+      const searchRes2 = await fetch(
+        `${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/search?q=betaHelper`
+      );
+      assert.equal(searchRes2.status, 200);
+      const searchBody2 = (await searchRes2.json()) as { results: Array<{ symbolName: string }> };
+      assert.ok(searchBody2.results.some((r) => r.symbolName === 'betaHelper'));
+      assert.equal(snapshotStore.list(repoRelPath).length, 2);
+
+      // 6. Subsequent graph, ask, and impact-analysis reuse the new 2222222 snapshot
+      const graphRes2 = await fetch(`${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/graph`);
+      assert.equal(graphRes2.status, 200);
+      const askRes2 = await fetch(`${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'Where is betaHelper defined?' }),
+      });
+      assert.equal(askRes2.status, 200);
+      const impactRes2 = await fetch(
+        `${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/impact-analysis`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: 'src/a.ts' }),
+        }
+      );
+      assert.equal(impactRes2.status, 200);
+      assert.equal(snapshotStore.list(repoRelPath).length, 2);
+    } finally {
+      snapshotStore.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(tempRepoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns 404 from POST /:id/impact-analysis when a nonexistent file is specified', async () => {
+    snapshotStore.clear();
+    const server = http.createServer(createApp());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const res = await fetch(`${baseUrl}/api/repositories/RepoGraph/impact-analysis`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: 'src/definitely-nonexistent-file-12345.ts' }),
+      });
+      assert.equal(res.status, 404);
+      const body = (await res.json()) as { error: string };
+      assert.ok(typeof body.error === 'string' && body.error.length > 0);
+    } finally {
+      snapshotStore.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('handles 404 unknown repository and newest-first ordering on impact-reports CRUD routes', async () => {
+    snapshotStore.clear();
+    const server = http.createServer(createApp());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const unknownGet = await fetch(`${baseUrl}/api/repositories/nonexistent-repo-xyz/impact-reports`);
+      assert.equal(unknownGet.status, 404);
+
+      const unknownPost = await fetch(`${baseUrl}/api/repositories/nonexistent-repo-xyz/impact-reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          report: {
+            changedFile: 'src/a.ts',
+            totalImpactedFiles: 0,
+            directDependents: 0,
+            transitiveDependents: 0,
+            impactedFiles: [],
+          },
+        }),
+      });
+      assert.equal(unknownPost.status, 404);
+
+      const firstRes = await fetch(`${baseUrl}/api/repositories/RepoGraph/impact-reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          report: {
+            changedFile: 'src/first.ts',
+            totalImpactedFiles: 1,
+            directDependents: 1,
+            transitiveDependents: 0,
+            impactedFiles: [],
+          },
+        }),
+      });
+      assert.equal(firstRes.status, 201);
+      const firstBody = (await firstRes.json()) as { id: string };
+
+      const secondRes = await fetch(`${baseUrl}/api/repositories/RepoGraph/impact-reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          report: {
+            changedFile: 'src/second.ts',
+            totalImpactedFiles: 2,
+            directDependents: 1,
+            transitiveDependents: 1,
+            impactedFiles: [],
+          },
+        }),
+      });
+      assert.equal(secondRes.status, 201);
+      const secondBody = (await secondRes.json()) as { id: string };
+
+      const listRes = await fetch(`${baseUrl}/api/repositories/RepoGraph/impact-reports`);
+      assert.equal(listRes.status, 200);
+      const listBody = (await listRes.json()) as {
+        reports: Array<{ id: string; report: { changedFile: string } }>;
+      };
+      assert.equal(listBody.reports.length, 2);
+      assert.equal(listBody.reports[0].id, secondBody.id);
+      assert.equal(listBody.reports[0].report.changedFile, 'src/second.ts');
+      assert.equal(listBody.reports[1].id, firstBody.id);
+      assert.equal(listBody.reports[1].report.changedFile, 'src/first.ts');
+    } finally {
+      snapshotStore.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
