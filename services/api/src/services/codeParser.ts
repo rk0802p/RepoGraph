@@ -11,27 +11,53 @@ export type ParsedCode = {
   parseError?: string;
 };
 
-const javascriptParser = new Parser();
-javascriptParser.setLanguage(JavaScript);
+export interface LanguageParserAdapter {
+  readonly id: string;
+  readonly extensions: readonly string[];
+  parse(source: string): ParsedCode;
+}
 
-const typescriptParser = new Parser();
-typescriptParser.setLanguage(TypeScript.typescript);
+export class ParserRegistry {
+  private readonly adaptersByExtension = new Map<string, LanguageParserAdapter>();
+  private defaultAdapter: LanguageParserAdapter | undefined;
 
-const tsxParser = new Parser();
-tsxParser.setLanguage(TypeScript.tsx);
+  register(adapter: LanguageParserAdapter, options?: { isDefault?: boolean }): void {
+    for (const ext of adapter.extensions) {
+      this.adaptersByExtension.set(ext.toLowerCase(), adapter);
+    }
+    if (options?.isDefault) {
+      this.defaultAdapter = adapter;
+    }
+  }
 
-function parseNodeTree(
-  source: string,
-  extension: string
-): Parser.SyntaxNode {
-  const parser =
-    extension === ".tsx"
-      ? tsxParser
-      : extension === ".ts"
-        ? typescriptParser
-        : javascriptParser;
+  getAdapter(extension: string): LanguageParserAdapter | undefined {
+    return this.adaptersByExtension.get(extension.toLowerCase());
+  }
 
-  return parser.parse(source).rootNode;
+  supports(extension: string): boolean {
+    return this.adaptersByExtension.has(extension.toLowerCase());
+  }
+
+  parse(source: string, extension: string): ParsedCode {
+    const adapter = this.getAdapter(extension) ?? this.defaultAdapter;
+    if (!adapter) {
+      return {
+        symbols: [],
+        imports: [],
+        parseError: `No parser adapter registered for extension "${extension}"`,
+      };
+    }
+
+    try {
+      return adapter.parse(source);
+    } catch (err: unknown) {
+      return {
+        symbols: [],
+        imports: [],
+        parseError: err instanceof Error ? err.message : "Parse error",
+      };
+    }
+  }
 }
 
 function collectBindingNames(node: Parser.SyntaxNode): string[] {
@@ -39,9 +65,7 @@ function collectBindingNames(node: Parser.SyntaxNode): string[] {
     return [node.text];
   }
 
-  if (
-    node.type === "shorthand_property_identifier_pattern"
-  ) {
+  if (node.type === "shorthand_property_identifier_pattern") {
     return [node.text];
   }
 
@@ -58,19 +82,21 @@ function collectBindingNames(node: Parser.SyntaxNode): string[] {
     return left ? collectBindingNames(left) : [];
   }
 
-  if (
-    node.type === "array_pattern" ||
-    node.type === "object_pattern"
-  ) {
+  if (node.type === "array_pattern" || node.type === "object_pattern") {
     return node.namedChildren.flatMap(collectBindingNames);
   }
 
   return [];
 }
 
-function getDeclarationNode(
-  node: Parser.SyntaxNode
-): Parser.SyntaxNode {
+function isDefaultExportStatement(node: Parser.SyntaxNode): boolean {
+  if (node.type !== "export_statement") {
+    return false;
+  }
+  return node.children.some((child) => !child.isNamed && child.type === "default");
+}
+
+function getDeclarationNode(node: Parser.SyntaxNode): Parser.SyntaxNode {
   if (node.type !== "export_statement") {
     return node;
   }
@@ -80,14 +106,16 @@ function getDeclarationNode(
       (child) =>
         child.type.endsWith("_declaration") ||
         child.type === "lexical_declaration" ||
-        child.type === "variable_declaration"
+        child.type === "variable_declaration" ||
+        child.type === "function_expression" ||
+        child.type === "generator_function" ||
+        child.type === "arrow_function" ||
+        child.type === "class"
     ) ?? node
   );
 }
 
-function classifyVariable(
-  declarator: Parser.SyntaxNode
-): CodeSymbol["kind"] {
+function classifyVariable(declarator: Parser.SyntaxNode): CodeSymbol["kind"] {
   const value = declarator.childForFieldName("value");
 
   if (
@@ -101,9 +129,38 @@ function classifyVariable(
   return "variable";
 }
 
-function extractSymbols(
-  root: Parser.SyntaxNode
-): CodeSymbol[] {
+function extractClassMethods(
+  classNode: Parser.SyntaxNode,
+  className: string,
+  addSymbol: (name: string, kind: CodeSymbol["kind"], node: Parser.SyntaxNode) => void
+): void {
+  const body =
+    classNode.childForFieldName("body") ??
+    classNode.namedChildren.find((c) => c.type === "class_body");
+  if (!body) {
+    return;
+  }
+
+  for (const member of body.namedChildren) {
+    if (member.type !== "method_definition") {
+      continue;
+    }
+
+    const methodNameNode =
+      member.childForFieldName("name") ??
+      member.namedChildren.find(
+        (c) => c.type === "property_identifier" || c.type === "identifier"
+      );
+
+    if (!methodNameNode) {
+      continue;
+    }
+
+    addSymbol(`${className}.${methodNameNode.text}`, "function", member);
+  }
+}
+
+function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
   const symbols: CodeSymbol[] = [];
 
   // Only inspect declarations directly inside the program,
@@ -113,10 +170,10 @@ function extractSymbols(
       continue;
     }
 
+    const isDefaultExport = isDefaultExportStatement(topLevelNode);
     const declaration = getDeclarationNode(topLevelNode);
 
-    if (declaration === topLevelNode &&
-        topLevelNode.type === "export_statement") {
+    if (declaration === topLevelNode && topLevelNode.type === "export_statement") {
       continue;
     }
 
@@ -136,28 +193,42 @@ function extractSymbols(
     if (
       declaration.type === "function_declaration" ||
       declaration.type === "generator_function_declaration" ||
+      declaration.type === "function_expression" ||
+      declaration.type === "generator_function" ||
+      declaration.type === "arrow_function" ||
       declaration.type === "class_declaration" ||
+      declaration.type === "class" ||
       declaration.type === "interface_declaration" ||
       declaration.type === "type_alias_declaration" ||
       declaration.type === "enum_declaration"
     ) {
       const nameNode =
         declaration.childForFieldName("name") ??
-        declaration.namedChildren.find((c) => c.type === "identifier");
+        declaration.namedChildren.find(
+          (c) => c.type === "identifier" || c.type === "type_identifier"
+        );
 
-      if (!nameNode) continue;
+      const symbolName = nameNode?.text ?? (isDefaultExport ? "default" : null);
+      if (!symbolName) {
+        continue;
+      }
 
-      const kind: CodeSymbol["kind"] =
-        declaration.type === "class_declaration"
-          ? "class"
-          : declaration.type === "interface_declaration"
-            ? "interface"
-            : declaration.type === "type_alias_declaration" ||
+      const isClass =
+        declaration.type === "class_declaration" || declaration.type === "class";
+      const kind: CodeSymbol["kind"] = isClass
+        ? "class"
+        : declaration.type === "interface_declaration"
+          ? "interface"
+          : declaration.type === "type_alias_declaration" ||
               declaration.type === "enum_declaration"
-              ? "type"
-              : "function";
+            ? "type"
+            : "function";
 
-      addSymbol(nameNode.text, kind, declaration);
+      addSymbol(symbolName, kind, declaration);
+
+      if (isClass) {
+        extractClassMethods(declaration, symbolName, addSymbol);
+      }
       continue;
     }
 
@@ -186,23 +257,34 @@ function extractSymbols(
   return symbols;
 }
 
+function isTypeOnlyStatement(node: Parser.SyntaxNode): boolean {
+  if (node.children.some((child) => !child.isNamed && child.type === "type")) {
+    return true;
+  }
+  return /^(import|export)\s+type\b/.test(node.text.trimStart());
+}
+
 function extractImports(root: Parser.SyntaxNode): CodeImport[] {
   const imports: CodeImport[] = [];
 
   function visit(node: Parser.SyntaxNode): void {
     if (node.type === "import_statement" || node.type === "export_statement") {
       const sourceNode = node.namedChildren.find(
-        (child) =>
-          child.type === "string" ||
-          child.type === "string_fragment"
+        (child) => child.type === "string" || child.type === "string_fragment"
       );
 
       if (sourceNode) {
-        imports.push({
+        const entry: CodeImport = {
           source: sourceNode.text.replace(/^['"]|['"]$/g, ""),
           startLine: node.startPosition.row + 1,
-          isReExport: node.type === "export_statement",
-        });
+        };
+        if (node.type === "export_statement") {
+          entry.isReExport = true;
+        }
+        if (isTypeOnlyStatement(node)) {
+          entry.isTypeOnly = true;
+        }
+        imports.push(entry);
       }
     } else if (node.type === "call_expression") {
       const fn = node.childForFieldName("function") ?? node.namedChildren[0];
@@ -212,7 +294,10 @@ function extractImports(root: Parser.SyntaxNode): CodeImport[] {
         const isRequire = fn.type === "identifier" && fn.text === "require";
         if (isDynamicImport || isRequire) {
           const firstArg = args.namedChildren[0];
-          if (firstArg && (firstArg.type === "string" || firstArg.type === "string_fragment")) {
+          if (
+            firstArg &&
+            (firstArg.type === "string" || firstArg.type === "string_fragment")
+          ) {
             imports.push({
               source: firstArg.text.replace(/^['"]|['"]$/g, ""),
               startLine: node.startPosition.row + 1,
@@ -232,22 +317,53 @@ function extractImports(root: Parser.SyntaxNode): CodeImport[] {
   return imports;
 }
 
-export function parseCode(
-  source: string,
-  extension: string
-): ParsedCode {
-  try {
-    const root = parseNodeTree(source, extension);
+function createTreeSitterJsTsAdapter(
+  id: string,
+  extensions: readonly string[],
+  language: Parameters<Parser["setLanguage"]>[0]
+): LanguageParserAdapter {
+  const parser = new Parser();
+  parser.setLanguage(language);
 
-    return {
-      symbols: extractSymbols(root),
-      imports: extractImports(root),
-    };
-  } catch (err: unknown) {
-    return {
-      symbols: [],
-      imports: [],
-      parseError: err instanceof Error ? err.message : "Parse error",
-    };
-  }
+  return {
+    id,
+    extensions,
+    parse(source: string): ParsedCode {
+      const tree = parser.parse(source);
+      const root = tree.rootNode;
+      const symbols = extractSymbols(root);
+      const imports = extractImports(root);
+
+      if (root.hasError) {
+        return {
+          symbols,
+          imports,
+          parseError: "Syntax error detected during AST parsing",
+        };
+      }
+
+      return { symbols, imports };
+    },
+  };
+}
+
+export const parserRegistry = new ParserRegistry();
+
+parserRegistry.register(
+  createTreeSitterJsTsAdapter(
+    "javascript",
+    [".js", ".jsx", ".mjs", ".cjs"],
+    JavaScript
+  ),
+  { isDefault: true }
+);
+parserRegistry.register(
+  createTreeSitterJsTsAdapter("typescript", [".ts", ".mts", ".cts"], TypeScript.typescript)
+);
+parserRegistry.register(
+  createTreeSitterJsTsAdapter("tsx", [".tsx"], TypeScript.tsx)
+);
+
+export function parseCode(source: string, extension: string): ParsedCode {
+  return parserRegistry.parse(source, extension);
 }

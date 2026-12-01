@@ -48,10 +48,14 @@ export function buildDependencyGraph(
           ? "DYNAMIC_IMPORT"
           : "IMPORTS";
 
-      const resolutionMethod =
+      const resolutionMethod: DependencyEdge["resolutionMethod"] =
         item.resolutionMethod === "monorepo_workspace"
           ? "monorepo_workspace"
-          : "ast_relative";
+          : item.resolutionMethod === "tsconfig_alias"
+            ? "tsconfig_alias"
+            : item.resolutionMethod === "heuristic"
+              ? "heuristic"
+              : "ast_relative";
 
       const edgeKey = `${file.path}->${item.resolvedPath}`;
 
@@ -64,7 +68,7 @@ export function buildDependencyGraph(
           startLine: item.startLine,
           relationType,
           resolutionMethod,
-          confidence: "observed",
+          confidence: item.isDynamic ? "likely" : "observed",
           evidence: {
             specifier: item.source,
             line: item.startLine,

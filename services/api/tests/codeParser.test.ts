@@ -126,3 +126,58 @@ test("extracts names from destructured top-level declarations", () => {
   assert.ok(names.includes("userAge"));
   assert.ok(!names.includes("age"));
 });
+
+test("extracts export default function, export default class, and class methods", () => {
+  const source = `
+    export default function handleRequest() {
+      return true;
+    }
+
+    export class UserService {
+      getUser(id: string) {
+        return id;
+      }
+      saveUser() {}
+    }
+  `;
+
+  const result = parseCode(source, ".ts");
+  const names = result.symbols.map((s) => `${s.kind}:${s.name}`);
+
+  assert.ok(names.includes("function:handleRequest"));
+  assert.ok(names.includes("class:UserService"));
+  assert.ok(names.includes("function:UserService.getUser"));
+  assert.ok(names.includes("function:UserService.saveUser"));
+
+  const anonDefault = parseCode(`export default class { run() {} }`, ".ts");
+  assert.ok(anonDefault.symbols.some((s) => s.kind === "class" && s.name === "default"));
+  assert.ok(anonDefault.symbols.some((s) => s.kind === "function" && s.name === "default.run"));
+});
+
+test("tags import type and export type statements with isTypeOnly", () => {
+  const source = `
+    import type { User } from "./user";
+    import { createUser } from "./user";
+    export type { UserDTO } from "./dto";
+  `;
+
+  const result = parseCode(source, ".ts");
+  assert.equal(result.imports.length, 3);
+  assert.equal(result.imports[0]?.isTypeOnly, true);
+  assert.equal(result.imports[1]?.isTypeOnly, undefined);
+  assert.equal(result.imports[2]?.isTypeOnly, true);
+  assert.equal(result.imports[2]?.isReExport, true);
+});
+
+test("reports parseError on syntax errors while returning partial symbols and imports", () => {
+  const source = `
+    import { ok } from "./ok";
+    export function validFn() { return 1; }
+    export function brokenFn( {
+  `;
+
+  const result = parseCode(source, ".ts");
+  assert.ok(typeof result.parseError === "string" && result.parseError.length > 0);
+  assert.ok(result.imports.some((i) => i.source === "./ok"));
+  assert.ok(result.symbols.some((s) => s.name === "validFn"));
+});

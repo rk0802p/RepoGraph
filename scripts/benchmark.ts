@@ -204,6 +204,7 @@ async function runBenchmark() {
   console.log(`🕸️ [Benchmark 3: Import Resolution & Dependency Graph Construction]`);
 
   // 3a. Import Resolution Benchmark (10 iterations)
+  const filesByPath = new Set(files.map((f) => f.path.replace(/\\/g, "/")));
   const importResolutionLatencies: number[] = [];
   for (let i = 0; i < 10; i++) {
     const tir0 = performance.now();
@@ -213,7 +214,9 @@ async function runBenchmark() {
       resolveImports(
         { path: f.path, language: f.language, extension: f.extension },
         parsed.imports,
-        files
+        files,
+        undefined,
+        { filesByPath }
       );
     }
     const tir1 = performance.now();
@@ -227,7 +230,9 @@ async function runBenchmark() {
     const resolvedImports = resolveImports(
       { path: f.path, language: f.language, extension: f.extension },
       parsed.imports,
-      files
+      files,
+      undefined,
+      { filesByPath }
     );
     return {
       path: f.path,

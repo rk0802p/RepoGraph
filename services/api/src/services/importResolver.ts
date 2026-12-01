@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import type { WorkspacePackageInfo, ResolvedImport, CodeImport } from "@repograph/shared-types";
 import type { SourceFile } from "./repositoryScanner.js";
 
@@ -32,22 +33,382 @@ const STATIC_ASSET_EXTENSIONS = new Set([
   ".json",
 ]);
 
+export interface ResolvedTsConfig {
+  configDir: string; // POSIX relative path from repo root ("" for root)
+  baseUrl?: string; // POSIX relative path from repo root
+  paths?: Record<string, string[]>;
+}
+
+export type TsConfigCache = Map<string, ResolvedTsConfig | null>;
+
+export interface ResolveImportsOptions {
+  rootDirectory?: string;
+  filesByPath?: Set<string>;
+  tsconfigCache?: TsConfigCache;
+}
+
+export function createTsConfigCache(): TsConfigCache {
+  return new Map<string, ResolvedTsConfig | null>();
+}
+
 function normalizePath(filePath: string): string {
-  return path.posix.normalize(filePath.replace(/\\/g, "/"));
+  const norm = path.posix.normalize(filePath.replace(/\\/g, "/"));
+  return norm === "." ? "" : norm;
+}
+
+/**
+ * Strips // line comments, /* block comments, and trailing commas while
+ * preserving string literals.
+ */
+export function stripJsonCommentsAndTrailingCommas(raw: string): string {
+  let out = "";
+  let inString = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let escaped = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") {
+        inLineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+
+    out += ch;
+  }
+
+  // Remove trailing commas before } or ] outside strings
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
+interface RawTsConfig {
+  extends?: string;
+  compilerOptions?: {
+    baseUrl?: string;
+    paths?: Record<string, string[]>;
+  };
+}
+
+function parseTsConfigFile(
+  absoluteConfigPath: string,
+  rootDirectory: string,
+  depth = 0
+): ResolvedTsConfig | null {
+  if (depth > 8 || !existsSync(absoluteConfigPath)) {
+    return null;
+  }
+
+  try {
+    const raw = readFileSync(absoluteConfigPath, "utf8");
+    const parsed = JSON.parse(
+      stripJsonCommentsAndTrailingCommas(raw)
+    ) as RawTsConfig;
+
+    const absDir = path.dirname(absoluteConfigPath);
+    const relDir = normalizePath(path.relative(rootDirectory, absDir));
+
+    let baseConfig: ResolvedTsConfig | null = null;
+    if (typeof parsed.extends === "string" && parsed.extends.startsWith(".")) {
+      const parentCand = parsed.extends.endsWith(".json")
+        ? path.resolve(absDir, parsed.extends)
+        : path.resolve(absDir, `${parsed.extends}.json`);
+      baseConfig = parseTsConfigFile(parentCand, rootDirectory, depth + 1);
+    }
+
+    const ownBaseUrl = parsed.compilerOptions?.baseUrl
+      ? normalizePath(path.posix.join(relDir, parsed.compilerOptions.baseUrl))
+      : undefined;
+
+    const ownPaths = parsed.compilerOptions?.paths;
+    const mergedPaths =
+      baseConfig?.paths || ownPaths
+        ? { ...(baseConfig?.paths ?? {}), ...(ownPaths ?? {}) }
+        : undefined;
+
+    return {
+      configDir: relDir,
+      baseUrl: ownBaseUrl ?? baseConfig?.baseUrl,
+      paths: mergedPaths,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function findNearestTsConfig(
+  importingFilePath: string,
+  rootDirectory: string,
+  cache: TsConfigCache
+): ResolvedTsConfig | null {
+  const normFile = normalizePath(importingFilePath);
+  let currentDir = path.posix.dirname(normFile);
+  if (currentDir === ".") {
+    currentDir = "";
+  }
+
+  const visitedDirs: string[] = [];
+
+  while (true) {
+    if (cache.has(currentDir)) {
+      const cached = cache.get(currentDir) ?? null;
+      for (const dir of visitedDirs) {
+        cache.set(dir, cached);
+      }
+      return cached;
+    }
+
+    visitedDirs.push(currentDir);
+    const candidatePath = path.join(rootDirectory, currentDir, "tsconfig.json");
+    if (existsSync(candidatePath)) {
+      const resolved = parseTsConfigFile(candidatePath, rootDirectory);
+      for (const dir of visitedDirs) {
+        cache.set(dir, resolved);
+      }
+      return resolved;
+    }
+
+    if (currentDir === "") {
+      break;
+    }
+
+    const parent = path.posix.dirname(currentDir);
+    currentDir = parent === "." ? "" : parent;
+  }
+
+  for (const dir of visitedDirs) {
+    cache.set(dir, null);
+  }
+  return null;
+}
+
+function buildFileCandidates(basePath: string): string[] {
+  const importExtension = path.posix.extname(basePath).toLowerCase();
+  return [
+    basePath,
+    ...(importExtension === ".js"
+      ? [basePath.slice(0, -3) + ".ts", basePath.slice(0, -3) + ".tsx"]
+      : []),
+    ...EXTENSIONS.map((extension) => basePath + extension),
+    ...EXTENSIONS.map((extension) => path.posix.join(basePath, `index${extension}`)),
+  ];
+}
+
+function resolveWithTsConfig(
+  specifier: string,
+  tsConfig: ResolvedTsConfig,
+  filesByPath: Set<string>
+): string | null {
+  const baseDir = tsConfig.baseUrl ?? tsConfig.configDir;
+
+  if (tsConfig.paths) {
+    for (const [pattern, targets] of Object.entries(tsConfig.paths)) {
+      const starIndex = pattern.indexOf("*");
+      let matchedWildcard: string | null = null;
+
+      if (starIndex === -1) {
+        if (specifier !== pattern) {
+          continue;
+        }
+        matchedWildcard = "";
+      } else {
+        const prefix = pattern.slice(0, starIndex);
+        const suffix = pattern.slice(starIndex + 1);
+        if (
+          !specifier.startsWith(prefix) ||
+          !specifier.endsWith(suffix) ||
+          specifier.length < prefix.length + suffix.length
+        ) {
+          continue;
+        }
+        matchedWildcard = specifier.slice(
+          prefix.length,
+          specifier.length - suffix.length
+        );
+      }
+
+      for (const target of targets) {
+        const expanded =
+          starIndex === -1 ? target : target.replace(/\*/g, matchedWildcard);
+        const candidateBase = normalizePath(path.posix.join(baseDir, expanded));
+        const matched = buildFileCandidates(candidateBase).find((c) =>
+          filesByPath.has(c)
+        );
+        if (matched) {
+          return matched;
+        }
+      }
+    }
+  }
+
+  if (tsConfig.baseUrl) {
+    const candidateBase = normalizePath(
+      path.posix.join(tsConfig.baseUrl, specifier)
+    );
+    const matched = buildFileCandidates(candidateBase).find((c) =>
+      filesByPath.has(c)
+    );
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return null;
+}
+
+function extractExportTargetString(entry: unknown): string | null {
+  if (typeof entry === "string") {
+    return entry;
+  }
+  if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+    const record = entry as Record<string, unknown>;
+    const priorityKeys = ["types", "import", "default", "node", "browser", "require"];
+    for (const key of priorityKeys) {
+      if (key in record) {
+        const nested = extractExportTargetString(record[key]);
+        if (nested) return nested;
+      }
+    }
+    for (const val of Object.values(record)) {
+      const nested = extractExportTargetString(val);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function mapDistTargetToSource(target: string): string[] {
+  const clean = target.replace(/^\.\//, "");
+  const candidates = [clean];
+  const srcMapped = clean
+    .replace(/^dist\//, "src/")
+    .replace(/^lib\//, "src/")
+    .replace(/\.d\.ts$/, ".ts")
+    .replace(/\.js$/, ".ts");
+  if (srcMapped !== clean) {
+    candidates.unshift(srcMapped);
+  }
+  return candidates;
+}
+
+function resolveWorkspaceSubpath(
+  pkgInfo: WorkspacePackageInfo,
+  subPath: string,
+  filesByPath: Set<string>
+): string | null {
+  if (pkgInfo.exports) {
+    const exportKey = `./${subPath}`;
+    let targetRaw = extractExportTargetString(pkgInfo.exports[exportKey]);
+
+    if (!targetRaw) {
+      for (const [pattern, val] of Object.entries(pkgInfo.exports)) {
+        if (!pattern.includes("*")) continue;
+        const cleanPattern = pattern.replace(/^\.\//, "");
+        const starIdx = cleanPattern.indexOf("*");
+        const prefix = cleanPattern.slice(0, starIdx);
+        const suffix = cleanPattern.slice(starIdx + 1);
+        if (subPath.startsWith(prefix) && subPath.endsWith(suffix)) {
+          const wildcard = subPath.slice(
+            prefix.length,
+            subPath.length - suffix.length
+          );
+          const extracted = extractExportTargetString(val);
+          if (extracted) {
+            targetRaw = extracted.replace(/\*/g, wildcard);
+            break;
+          }
+        }
+      }
+    }
+
+    if (targetRaw) {
+      for (const mapped of mapDistTargetToSource(targetRaw)) {
+        const candidateBase = normalizePath(
+          path.posix.join(pkgInfo.directory, mapped)
+        );
+        const found = buildFileCandidates(candidateBase).find((c) =>
+          filesByPath.has(c)
+        );
+        if (found) return found;
+      }
+    }
+  }
+
+  const directBase = normalizePath(path.posix.join(pkgInfo.directory, subPath));
+  const srcBase = normalizePath(path.posix.join(pkgInfo.directory, "src", subPath));
+
+  for (const base of [srcBase, directBase]) {
+    const found = buildFileCandidates(base).find((c) => filesByPath.has(c));
+    if (found) return found;
+  }
+
+  return null;
 }
 
 export function resolveImports(
   importingFile: SourceFile,
   imports: CodeImport[],
   repositoryFiles: SourceFile[],
-  workspacePackages?: Map<string, WorkspacePackageInfo>
+  workspacePackages?: Map<string, WorkspacePackageInfo>,
+  options?: ResolveImportsOptions
 ): ResolvedImport[] {
-  const filesByPath = new Set(
-    repositoryFiles.map((file) => normalizePath(file.path))
-  );
+  const filesByPath =
+    options?.filesByPath ??
+    new Set(repositoryFiles.map((file) => normalizePath(file.path)));
+
+  const tsConfig =
+    options?.rootDirectory !== undefined
+      ? findNearestTsConfig(
+          importingFile.path,
+          options.rootDirectory,
+          options.tsconfigCache ?? createTsConfigCache()
+        )
+      : null;
 
   return imports.map((item) => {
-    // Check if it's a relative import
+    // 1. Relative imports
     if (item.source.startsWith(".")) {
       const basePath = normalizePath(
         path.posix.join(
@@ -58,7 +419,6 @@ export function resolveImports(
 
       const importExtension = path.posix.extname(basePath).toLowerCase();
 
-      // If it explicitly references a static asset
       if (STATIC_ASSET_EXTENSIONS.has(importExtension)) {
         return {
           ...item,
@@ -67,28 +427,10 @@ export function resolveImports(
         };
       }
 
-      const candidates = [
-        basePath,
-
-        // TypeScript projects may use .js specifiers for .ts source files.
-        ...(importExtension === ".js"
-          ? [
-              basePath.slice(0, -3) + ".ts",
-              basePath.slice(0, -3) + ".tsx",
-            ]
-          : []),
-
-        // Extensionless imports.
-        ...EXTENSIONS.map((extension) => basePath + extension),
-
-        // Directory imports.
-        ...EXTENSIONS.map((extension) =>
-          path.posix.join(basePath, `index${extension}`)
-        ),
-      ];
-
       const resolvedPath =
-        candidates.find((candidate) => filesByPath.has(candidate)) ?? null;
+        buildFileCandidates(basePath).find((candidate) =>
+          filesByPath.has(candidate)
+        ) ?? null;
 
       return {
         ...item,
@@ -97,13 +439,11 @@ export function resolveImports(
       };
     }
 
-    // Check if it matches an internal monorepo package
+    // 2. Internal monorepo packages
     if (workspacePackages && workspacePackages.size > 0) {
-      // Direct package name match (e.g. '@repograph/shared-types')
       const directMatch = workspacePackages.get(item.source);
       if (directMatch) {
         const normEntry = normalizePath(directMatch.entryPoint);
-        // Verify if entry file exists in scanned files or matches
         const matchedPath = filesByPath.has(normEntry)
           ? normEntry
           : Array.from(filesByPath).find(
@@ -123,22 +463,14 @@ export function resolveImports(
         }
       }
 
-      // Subpath package match (e.g. '@repograph/shared-types/sub')
       for (const [pkgName, pkgInfo] of workspacePackages.entries()) {
         if (item.source.startsWith(pkgName + "/")) {
           const subPath = item.source.slice(pkgName.length + 1);
-          const candidateBase = normalizePath(
-            path.posix.join(pkgInfo.directory, "src", subPath)
+          const resolvedSub = resolveWorkspaceSubpath(
+            pkgInfo,
+            subPath,
+            filesByPath
           );
-          const subCandidates = [
-            candidateBase,
-            ...EXTENSIONS.map((ext) => candidateBase + ext),
-            ...EXTENSIONS.map((ext) =>
-              path.posix.join(candidateBase, `index${ext}`)
-            ),
-          ];
-          const resolvedSub =
-            subCandidates.find((c) => filesByPath.has(c)) ?? null;
           if (resolvedSub) {
             return {
               ...item,
@@ -150,7 +482,23 @@ export function resolveImports(
       }
     }
 
-    // External third-party packages (e.g. 'express', 'react', 'cytoscape')
+    // 3. Nearest tsconfig.json baseUrl / paths alias resolution
+    if (tsConfig) {
+      const aliasResolved = resolveWithTsConfig(
+        item.source,
+        tsConfig,
+        filesByPath
+      );
+      if (aliasResolved) {
+        return {
+          ...item,
+          resolvedPath: aliasResolved,
+          resolutionMethod: "tsconfig_alias",
+        };
+      }
+    }
+
+    // 4. External third-party packages
     return {
       ...item,
       resolvedPath: null,

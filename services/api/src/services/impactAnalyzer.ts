@@ -63,24 +63,28 @@ export function analyzeChangeImpact(
 
   /*
    * Breadth-first search ensures the first discovered path to a file
-   * has the shortest dependency distance.
+   * has the shortest dependency distance. Store parent pointers to avoid
+   * cloning dependencyChain arrays on every queued node.
    */
   const queue: Array<{
     path: string;
     distance: number;
-    dependencyChain: string[];
     importLine: number;
   }> = [
     {
       path: normalizedPath,
       distance: 0,
-      dependencyChain: [normalizedPath],
       importLine: 0,
     },
   ];
 
   const visited = new Set<string>([normalizedPath]);
-  const impactedFiles: ImpactedFile[] = [];
+  const parents = new Map<string, { parent: string; line: number }>();
+  const discovered: Array<{
+    path: string;
+    distance: number;
+    importLine: number;
+  }> = [];
 
   for (let index = 0; index < queue.length; index += 1) {
     const current = queue[index];
@@ -102,27 +106,42 @@ export function analyzeChangeImpact(
       visited.add(dependentPath);
 
       const distance = current.distance + 1;
-      const dependencyChain = [
-        ...current.dependencyChain,
-        dependentPath,
-      ];
+      parents.set(dependentPath, {
+        parent: current.path,
+        line: dependentEdge.edge.startLine,
+      });
 
-      impactedFiles.push({
+      discovered.push({
         path: dependentPath,
         distance,
-        relationship: distance === 1 ? "direct" : "transitive",
-        dependencyChain,
         importLine: dependentEdge.edge.startLine,
       });
 
       queue.push({
         path: dependentPath,
         distance,
-        dependencyChain,
         importLine: dependentEdge.edge.startLine,
       });
     }
   }
+
+  const impactedFiles: ImpactedFile[] = discovered.map((item) => {
+    const dependencyChain: string[] = [];
+    let cursor: string | undefined = item.path;
+    while (cursor !== undefined) {
+      dependencyChain.push(cursor);
+      cursor = parents.get(cursor)?.parent;
+    }
+    dependencyChain.reverse();
+
+    return {
+      path: item.path,
+      distance: item.distance,
+      relationship: item.distance === 1 ? "direct" : "transitive",
+      dependencyChain,
+      importLine: item.importLine,
+    };
+  });
 
   impactedFiles.sort(
     (a, b) =>

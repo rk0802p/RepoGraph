@@ -22,6 +22,7 @@ import {
 } from "./codeParser.js";
 import {
   resolveImports,
+  createTsConfigCache,
 } from "./importResolver.js";
 import {
   buildDependencyGraph,
@@ -37,6 +38,29 @@ export interface AnalyzeOptions {
   workspacePackages?: Map<string, WorkspacePackageInfo>;
   commitSha?: string;
   branch?: string;
+}
+
+const READ_CONCURRENCY = 32;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await fn(items[current]);
+    }
+  }
+
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
 
 export async function analyzeRepository(
@@ -59,8 +83,10 @@ export async function analyzeRepository(
   let totalSymbols = 0;
   let parseErrors = 0;
 
-  const parsedFiles = await Promise.all(
-    sourceFiles.map(async (file) => {
+  const parsedFiles = await mapWithConcurrency(
+    sourceFiles,
+    READ_CONCURRENCY,
+    async (file) => {
       languages[file.language] = (languages[file.language] ?? 0) + 1;
 
       const absolutePath = path.resolve(rootDirectory, file.path);
@@ -86,19 +112,29 @@ export async function analyzeRepository(
 
       return {
         ...file,
+        lineCount: source.length === 0 ? 0 : source.split(/\r?\n/).length,
         ...parsed,
       };
-    })
+    }
   );
 
   let crossPackageEdges = 0;
+  const filesByPath = new Set(
+    sourceFiles.map((file) => path.posix.normalize(file.path.replace(/\\/g, "/")))
+  );
+  const tsconfigCache = createTsConfigCache();
 
   const files: AnalyzedFile[] = parsedFiles.map((file) => {
     const resolvedImports = resolveImports(
       file,
       file.imports,
       sourceFiles,
-      workspacePackages
+      workspacePackages,
+      {
+        rootDirectory,
+        filesByPath,
+        tsconfigCache,
+      }
     );
 
     const dependencies = [

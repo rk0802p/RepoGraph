@@ -55,6 +55,10 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
       const isTest = isTestFile(file.path);
       const fileSymbolId = `file:${file.path}`;
 
+      const fileEndLine =
+        file.lineCount ??
+        Math.max(1, ...file.symbols.map((s) => s.endLine));
+
       allSymbols.push({
         id: fileSymbolId,
         fileId: file.path,
@@ -62,7 +66,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
         name: file.path.split('/').pop() || file.path,
         qualifiedName: file.path,
         kind: isTest ? 'test_suite' : 'class',
-        span: { startLine: 1, startColumn: 0, endLine: 100, endColumn: 0 },
+        span: { startLine: 1, startColumn: 0, endLine: fileEndLine, endColumn: 0 },
         isExported: true,
       });
 
@@ -136,6 +140,24 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
       return;
     }
 
+    // Build undirected adjacency map in O(E) for O(V + E) BFS traversal
+    const adjacency = new Map<string, string[]>();
+    for (const edge of allEdges) {
+      const fromSource = adjacency.get(edge.sourceId);
+      if (fromSource) {
+        fromSource.push(edge.targetId);
+      } else {
+        adjacency.set(edge.sourceId, [edge.targetId]);
+      }
+
+      const fromTarget = adjacency.get(edge.targetId);
+      if (fromTarget) {
+        fromTarget.push(edge.sourceId);
+      } else {
+        adjacency.set(edge.targetId, [edge.sourceId]);
+      }
+    }
+
     // Perform BFS bounded traversal
     const includedNodeIds = new Set<string>([rootSymbol.id]);
     let currentFrontier = [rootSymbol.id];
@@ -143,13 +165,12 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     for (let d = 0; d < depth; d++) {
       const nextFrontier: string[] = [];
       for (const nodeId of currentFrontier) {
-        for (const edge of allEdges) {
-          if (edge.sourceId === nodeId && !includedNodeIds.has(edge.targetId)) {
-            includedNodeIds.add(edge.targetId);
-            nextFrontier.push(edge.targetId);
-          } else if (edge.targetId === nodeId && !includedNodeIds.has(edge.sourceId)) {
-            includedNodeIds.add(edge.sourceId);
-            nextFrontier.push(edge.sourceId);
+        const neighbors = adjacency.get(nodeId);
+        if (!neighbors) continue;
+        for (const neighborId of neighbors) {
+          if (!includedNodeIds.has(neighborId)) {
+            includedNodeIds.add(neighborId);
+            nextFrontier.push(neighborId);
           }
         }
       }

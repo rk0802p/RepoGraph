@@ -274,6 +274,7 @@ export interface WorkspacePackageInfo {
   directory: string;
   entryPoint: string;
   isPrivate?: boolean;
+  exports?: Record<string, unknown>;
 }
 
 export interface EdgeEvidence {
@@ -325,6 +326,7 @@ export interface CodeImport {
   startLine: number;
   isReExport?: boolean;
   isDynamic?: boolean;
+  isTypeOnly?: boolean;
 }
 
 export interface ResolvedImport extends CodeImport {
@@ -332,6 +334,8 @@ export interface ResolvedImport extends CodeImport {
   resolutionMethod?:
     | 'ast_relative'
     | 'monorepo_workspace'
+    | 'tsconfig_alias'
+    | 'heuristic'
     | 'static_asset'
     | 'external_package'
     | 'unresolved';
@@ -341,6 +345,7 @@ export interface AnalyzedFile {
   path: string;
   language: string;
   extension: string;
+  lineCount?: number;
   symbols: CodeSymbol[];
   imports: CodeImport[];
   resolvedImports: ResolvedImport[];

@@ -106,6 +106,10 @@ export async function discoverWorkspacePackages(
               directory: pkgRelDir,
               entryPoint: resolvedEntry || path.posix.join(pkgRelDir, 'src', 'index.ts'),
               isPrivate: Boolean(pkg.private),
+              exports:
+                pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)
+                  ? (pkg.exports as Record<string, unknown>)
+                  : undefined,
             });
           } catch {
             // Ignore malformed sub-package.json
