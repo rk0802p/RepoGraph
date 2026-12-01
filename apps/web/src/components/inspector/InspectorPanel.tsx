@@ -11,14 +11,20 @@ import {
   AlertCircle,
   Package,
   FlaskConical,
+  Bookmark,
+  FileJson,
+  FileText,
 } from "lucide-react";
-import type {
-  AnalyzedFile,
-  ChangeImpactReport,
-  ImpactedFile,
-  RepositoryAnalysis,
+import {
+  formatImpactReportMarkdown,
+  type AnalyzedFile,
+  type ChangeImpactReport,
+  type ImpactedFile,
+  type RepositoryAnalysis,
+  type SavedImpactReport,
 } from "../../api";
 import { isTestFile } from "@repograph/shared-types";
+import { triggerBlobDownload } from "../graph/graphExport";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 
 interface InspectorPanelProps {
@@ -33,6 +39,10 @@ interface InspectorPanelProps {
   collapsed?: boolean;
   isSourceModalOpen?: boolean;
   onToggleSourceModal?: (open: boolean) => void;
+  savedReports?: SavedImpactReport[];
+  onSaveImpactReport?: () => Promise<void> | void;
+  savingImpactReport?: boolean;
+  onLoadSavedReport?: (report: ChangeImpactReport) => void;
 }
 
 type InspectorTab = "overview" | "symbols" | "dependencies" | "dependents" | "impact";
@@ -49,6 +59,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   collapsed = false,
   isSourceModalOpen: externalSourceModalOpen,
   onToggleSourceModal,
+  savedReports = [],
+  onSaveImpactReport,
+  savingImpactReport = false,
+  onLoadSavedReport,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
 
@@ -59,9 +73,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     }
   }, [impactReport]);
   const [internalSourceModalOpen, setInternalSourceModalOpen] = useState(false);
+  const [highlightLine, setHighlightLine] = useState<number | null>(null);
   const showSourceModal =
     externalSourceModalOpen !== undefined ? externalSourceModalOpen : internalSourceModalOpen;
-  const setSourceModalState = (open: boolean) => {
+  const setSourceModalState = (open: boolean, line: number | null = null) => {
+    setHighlightLine(open ? line : null);
     setInternalSourceModalOpen(open);
     onToggleSourceModal?.(open);
   };
@@ -512,7 +528,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           <button
                             type="button"
                             className="symbol-line-btn font-mono"
-                            onClick={() => setSourceModalState(true)}
+                            onClick={() => setSourceModalState(true, sym.startLine)}
                             title="Jump to code location in source viewer"
                           >
                             L{sym.startLine}–{sym.endLine}
@@ -631,6 +647,48 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <span className="impact-root-path font-mono">{impactReport.changedFile}</span>
             </div>
 
+            {/* Save & Export Impact Report Actions */}
+            <div className="impact-actions-bar">
+              {onSaveImpactReport && (
+                <button
+                  type="button"
+                  className="impact-action-btn font-mono"
+                  onClick={() => void onSaveImpactReport()}
+                  disabled={savingImpactReport}
+                >
+                  <Bookmark size={12} />
+                  <span>{savingImpactReport ? "Saving..." : "Save Report"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="impact-action-btn font-mono"
+                onClick={() => {
+                  if (!analysis) return;
+                  const blob = new Blob([JSON.stringify(impactReport, null, 2)], {
+                    type: "application/json;charset=utf-8",
+                  });
+                  triggerBlobDownload(blob, `${analysis.repository}-impact-report.json`);
+                }}
+              >
+                <FileJson size={12} />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                className="impact-action-btn font-mono"
+                onClick={() => {
+                  if (!analysis) return;
+                  const md = formatImpactReportMarkdown(analysis.repository, impactReport);
+                  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+                  triggerBlobDownload(blob, `${analysis.repository}-impact-report.md`);
+                }}
+              >
+                <FileText size={12} />
+                <span>Export Markdown</span>
+              </button>
+            </div>
+
             {/* Impact Blast Radius Metric Tiles */}
             <div className="impact-stats-row">
               <div className="metric-tile">
@@ -730,6 +788,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 })}
               </ul>
             </div>
+
+            {savedReports.length > 0 && (
+              <div className="saved-reports-section">
+                <span className="section-label">SAVED REPORTS ({savedReports.length})</span>
+                <ul className="saved-reports-list">
+                  {savedReports.slice(0, 5).map((sr) => (
+                    <li key={sr.id} className="saved-report-item font-mono">
+                      <div className="saved-report-meta">
+                        <span className="saved-report-file">{getFileName(sr.report.changedFile)}</span>
+                        <span className="saved-report-sub">
+                          {sr.report.totalImpactedFiles} affected
+                        </span>
+                      </div>
+                      {onLoadSavedReport && (
+                        <button
+                          type="button"
+                          className="jump-btn font-mono"
+                          onClick={() => onLoadSavedReport(sr.report)}
+                        >
+                          Load
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -739,6 +824,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <SourcePreviewModal
           repositoryName={analysis?.repository ?? "RepoGraph"}
           filePath={selectedFile.path}
+          highlightLine={highlightLine}
           onClose={() => setSourceModalState(false)}
         />
       )}

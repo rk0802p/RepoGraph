@@ -4,13 +4,16 @@ import {
   analyzeRepository,
   checkApiHealth,
   cloneAndAnalyzeRepository,
+  fetchSavedImpactReports,
   listRepositories,
+  saveImpactReport,
   type AnalyzedFile,
   type ApiHealth,
   type ChangeImpactReport,
   type ImpactedFile,
   type RepositoryAnalysis,
   type RepositoryItem,
+  type SavedImpactReport,
 } from "./api";
 import { TopBar } from "./components/layout/TopBar";
 import { AboutModal } from "./components/layout/AboutModal";
@@ -36,6 +39,25 @@ export function App() {
   const [impactLoading, setImpactLoading] = useState(false);
   const [impactError, setImpactError] = useState<string | null>(null);
   const impactRequestId = useRef(0);
+  const [savedReports, setSavedReports] = useState<SavedImpactReport[]>([]);
+  const [savingImpactReport, setSavingImpactReport] = useState(false);
+  const analysisRequestId = useRef(0);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+
+  // Theme state (persisted in localStorage with prefers-color-scheme fallback)
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    if (typeof window === "undefined") return "light";
+    const stored = window.localStorage.getItem("repograph-theme");
+    if (stored === "light" || stored === "dark") return stored;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    window.localStorage.setItem("repograph-theme", theme);
+  }, [theme]);
 
   // Modal state
   const [isAboutOpen, setIsAboutOpen] = useState(false);
@@ -45,9 +67,11 @@ export function App() {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"all" | "files">("all");
 
-  // Graph layout & fit triggers
+  // Graph layout, fit & export triggers
   const [activeLayout, setActiveLayout] = useState<"dagre" | "concentric" | "cose">("dagre");
   const [fitTrigger, setFitTrigger] = useState(0);
+  const [exportPngTrigger, setExportPngTrigger] = useState(0);
+  const [exportSvgTrigger, setExportSvgTrigger] = useState(0);
 
   // Panel visibility state
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -133,9 +157,14 @@ export function App() {
     };
   }, []);
 
-  // Analyze repository by path
+  // Analyze repository by path with AbortController + request-ID cancellation
   async function performAnalysis(targetPath: string) {
     if (!targetPath.trim()) return;
+
+    analysisAbortRef.current?.abort();
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+    const requestId = ++analysisRequestId.current;
 
     clearImpactState();
     setLoading(true);
@@ -143,13 +172,22 @@ export function App() {
     setSelectedFile(null);
 
     try {
-      const result = await analyzeRepository(targetPath.trim());
-      setAnalysis(result);
+      const result = await analyzeRepository(targetPath.trim(), controller.signal);
+      if (analysisRequestId.current === requestId) {
+        setAnalysis(result);
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Repository analysis failed.");
-      setAnalysis(null);
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      if (analysisRequestId.current === requestId) {
+        setError(err instanceof Error ? err.message : "Repository analysis failed.");
+        setAnalysis(null);
+      }
     } finally {
-      setLoading(false);
+      if (analysisRequestId.current === requestId) {
+        setLoading(false);
+      }
     }
   }
 
@@ -253,6 +291,54 @@ export function App() {
     return new Set(impactReport.impactedFiles.map((f) => f.path));
   }, [impactReport]);
 
+  // Load saved impact reports when active repository changes
+  useEffect(() => {
+    const repoKey = analysis?.repositoryId || analysis?.repository;
+    if (!repoKey) {
+      setSavedReports([]);
+      return;
+    }
+    let cancelled = false;
+    fetchSavedImpactReports(repoKey)
+      .then((res) => {
+        if (!cancelled) {
+          setSavedReports(res.reports ?? []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSavedReports([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [analysis?.repository, analysis?.repositoryId]);
+
+  async function handleSaveImpactReport() {
+    if (!analysis || !impactReport) return;
+    const repoKey = analysis.repositoryId || analysis.repository;
+    setSavingImpactReport(true);
+    try {
+      const saved = await saveImpactReport(repoKey, impactReport);
+      setSavedReports((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
+    } catch (err: unknown) {
+      setImpactError(
+        err instanceof Error ? err.message : "Failed to save impact report."
+      );
+    } finally {
+      setSavingImpactReport(false);
+    }
+  }
+
+  function handleLoadSavedReport(report: ChangeImpactReport) {
+    setImpactReport(report);
+    const rootFile = analysis?.files.find((f) => f.path === report.changedFile);
+    if (rootFile) {
+      setSelectedFile(rootFile);
+    }
+  }
+
   // Aggregate stats for TopBar
   const repositoryStats = useMemo(() => {
     if (!analysis) return null;
@@ -263,11 +349,21 @@ export function App() {
     };
   }, [analysis]);
 
+  const activeBranchName = useMemo(() => {
+    const match = availableRepos.find(
+      (r) =>
+        r.name === (analysis?.repository ?? repositoryPath) ||
+        r.id === (analysis?.repositoryId ?? repositoryPath)
+    );
+    return match?.defaultBranch || "main";
+  }, [availableRepos, analysis, repositoryPath]);
+
   return (
     <main className="atlas-app-shell">
       {/* Precision Top Navigation Bar (Linear / Vercel Aesthetic) */}
       <TopBar
         currentRepo={repositoryPath}
+        branchName={activeBranchName}
         onSelectRepo={handleSelectRepo}
         availableRepos={availableRepos}
         health={health}
@@ -284,6 +380,8 @@ export function App() {
         onToggleInspector={() => setIsInspectorOpen((v) => !v)}
         onRescan={() => performAnalysis(repositoryPath)}
         onCloneGitHubRepo={handleCloneGitHubRepo}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         loading={loading}
       />
 
@@ -318,6 +416,9 @@ export function App() {
           activeLayout={activeLayout}
           onLayoutChange={setActiveLayout}
           fitTrigger={fitTrigger}
+          theme={theme}
+          exportPngTrigger={exportPngTrigger}
+          exportSvgTrigger={exportSvgTrigger}
         />
 
         {/* Right Panel: File and Symbol Inspector */}
@@ -333,6 +434,10 @@ export function App() {
           collapsed={!isInspectorOpen}
           isSourceModalOpen={isSourceModalOpen}
           onToggleSourceModal={setIsSourceModalOpen}
+          savedReports={savedReports}
+          onSaveImpactReport={handleSaveImpactReport}
+          savingImpactReport={savingImpactReport}
+          onLoadSavedReport={handleLoadSavedReport}
         />
       </div>
 
@@ -342,6 +447,10 @@ export function App() {
         impactReport={impactReport}
         selectedFile={selectedFile}
         onSelectFile={handleSelectFile}
+        savedReports={savedReports}
+        onSaveImpactReport={handleSaveImpactReport}
+        savingImpactReport={savingImpactReport}
+        onLoadSavedReport={handleLoadSavedReport}
       />
 
       {/* Raycast-style Command Palette Overlay */}
@@ -382,6 +491,10 @@ export function App() {
           setIsPaletteOpen(false);
           performAnalysis(repositoryPath);
         }}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onExportPng={() => setExportPngTrigger((n) => n + 1)}
+        onExportSvg={() => setExportSvgTrigger((n) => n + 1)}
         initialMode={paletteMode}
       />
 

@@ -186,3 +186,76 @@
   --transition-normal: var(--duration-normal) var(--ease-standard);
   --transition-smooth: var(--duration-slow) var(--ease-standard);
 }
+
+/* ==========================================================================
+   DARK THEME TOKENS ([data-theme="dark"])
+   ========================================================================== */
+[data-theme="dark"] {
+  --color-app: #0E1117;
+  --color-panel: #151923;
+  --color-panel-secondary: #1A1F2B;
+  --color-surface-hover: #212736;
+  --color-surface-active: #283044;
+  --color-surface-sunken: #0B0E14;
+  --color-overlay: rgba(5, 8, 14, 0.7);
+
+  --color-border: #262D3D;
+  --color-border-subtle: #1F2533;
+  --color-border-strong: #343E54;
+  --color-border-focus: #6C83F7;
+
+  --color-text-primary: #EDF1F7;
+  --color-text-secondary: #A6B0C3;
+  --color-text-muted: #768197;
+  --color-text-disabled: #4E576B;
+  --color-text-inverse: #FFFFFF;
+
+  --color-accent: #6C83F7;
+  --color-accent-hover: #7F94FA;
+  --color-accent-active: #5A71E8;
+  --color-accent-soft: rgba(108, 131, 247, 0.14);
+  --color-accent-border: rgba(108, 131, 247, 0.34);
+
+  --color-success: #34B891;
+  --color-success-hover: #2AA37F;
+  --color-success-soft: rgba(52, 184, 145, 0.14);
+  --color-success-border: rgba(52, 184, 145, 0.32);
+
+  --color-warning: #E8A64E;
+  --color-warning-soft: rgba(232, 166, 78, 0.15);
+  --color-warning-border: rgba(232, 166, 78, 0.34);
+
+  --color-danger: #EB7279;
+  --color-danger-soft: rgba(235, 114, 121, 0.14);
+  --color-danger-border: rgba(235, 114, 121, 0.34);
+
+  --color-purple: #A490EA;
+  --color-purple-soft: rgba(164, 144, 234, 0.14);
+  --color-purple-border: rgba(164, 144, 234, 0.32);
+
+  --color-impact: #F08A55;
+  --color-impact-hover: #F59D6E;
+  --color-impact-soft: rgba(240, 138, 85, 0.15);
+  --color-impact-border: rgba(240, 138, 85, 0.35);
+
+  --graph-node-fill: #1A1F2B;
+  --graph-node-border: #323B4F;
+  --graph-node-text: #EDF1F7;
+  --graph-node-sub: #A6B0C3;
+  --graph-edge: #4A556E;
+  --graph-edge-muted: #2C3446;
+  --graph-selected: #6C83F7;
+  --graph-root-change: #F08A55;
+  --graph-root-change-soft: #2E1E17;
+  --graph-dependent: #34B891;
+  --graph-dependent-soft: #152B25;
+  --graph-canvas-bg: #10141D;
+  --graph-dot-color: #1E2534;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 4px 8px -1px rgba(0, 0, 0, 0.42), 0 2px 4px -2px rgba(0, 0, 0, 0.26);
+  --shadow-lg: 0 10px 20px -3px rgba(0, 0, 0, 0.5), 0 4px 8px -4px rgba(0, 0, 0, 0.3);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.35);
+  --shadow-drawer: 0 -6px 22px rgba(0, 0, 0, 0.45);
+}

@@ -9,6 +9,8 @@ import {
   ChevronDown,
   Check,
   RefreshCw,
+  Sun,
+  Moon,
 } from "lucide-react";
 import {
   validateGitHubUrlClient,
@@ -18,6 +20,7 @@ import {
 
 interface TopBarProps {
   currentRepo: string;
+  branchName?: string;
   onSelectRepo: (repo: string) => void;
   availableRepos: RepositoryItem[];
   health: ApiHealth | null;
@@ -35,11 +38,14 @@ interface TopBarProps {
   onToggleInspector?: () => void;
   onRescan?: () => void;
   onCloneGitHubRepo?: (url: string) => Promise<void> | void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
   loading?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   currentRepo,
+  branchName,
   onSelectRepo,
   availableRepos,
   health,
@@ -53,6 +59,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleInspector,
   onRescan,
   onCloneGitHubRepo,
+  theme = "light",
+  onToggleTheme,
   loading = false,
 }) => {
   const [isRepoDropdownOpen, setIsRepoDropdownOpen] = useState(false);
@@ -134,7 +142,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="repo-current-name font-mono">{currentRepo}</span>
             <div className="repo-branch-pill font-mono">
               <GitBranch size={11} className="branch-icon" />
-              <span>main</span>
+              <span>{branchName || "main"}</span>
             </div>
             <div className={`status-indicator ${isConnected ? "online" : "offline"}`} title={isConnected ? "API connected" : apiError || "Connecting..."} />
             <ChevronDown size={12} className={`chevron-icon ${isRepoDropdownOpen ? "open" : ""}`} />
@@ -299,6 +307,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
 
         <div className="topbar-vertical-divider" />
+
+        {/* Theme Toggle */}
+        {onToggleTheme && (
+          <button
+            type="button"
+            className="icon-action-btn"
+            onClick={onToggleTheme}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+          >
+            {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        )}
 
         {/* Architecture & About Modal */}
         <button

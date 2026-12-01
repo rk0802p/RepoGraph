@@ -8,9 +8,12 @@ import {
   RotateCcw,
   X,
   Compass,
+  Download,
+  FileImage,
 } from "lucide-react";
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
-import { getGraphStyles } from "./graphStyles";
+import { getGraphStyles, type GraphTheme } from "./graphStyles";
+import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
   runLayoutWithSafeFit,
   type GraphLayoutName,
@@ -31,6 +34,9 @@ interface DependencyAtlasProps {
   activeLayout?: GraphLayoutName;
   onLayoutChange?: (layout: GraphLayoutName) => void;
   fitTrigger?: number;
+  theme?: GraphTheme;
+  exportPngTrigger?: number;
+  exportSvgTrigger?: number;
 }
 
 export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
@@ -46,10 +52,20 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   activeLayout = "dagre",
   onLayoutChange,
   fitTrigger,
+  theme = "light",
+  exportPngTrigger,
+  exportSvgTrigger,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const onSelectFileRef = useRef(onSelectFile);
+  onSelectFileRef.current = onSelectFile;
+  const initialLayoutRef = useRef<GraphLayoutName>(activeLayout);
   const [layoutName, setLayoutName] = useState<GraphLayoutName>(activeLayout);
+  const layoutNameRef = useRef<GraphLayoutName>(layoutName);
+  layoutNameRef.current = layoutName;
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
   const [zoomLevel, setZoomLevel] = useState(100);
 
@@ -109,7 +125,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     return [...nodes, ...edges];
   }, [graphData, files]);
 
-  // Initialize Cytoscape
+  // Initialize Cytoscape (separated from layout execution)
   useEffect(() => {
     const container = containerRef.current;
     if (!container || elements.length === 0) return;
@@ -119,7 +135,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     const cy = cytoscape({
       container,
       elements,
-      style: getGraphStyles(),
+      style: getGraphStyles(theme),
       minZoom: 0.15,
       maxZoom: 3.5,
       wheelSensitivity: 0.25,
@@ -127,8 +143,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     cyRef.current = cy;
-    if (typeof window !== "undefined") {
-      (window as any).__cy = cy;
+    if (import.meta.env.DEV && typeof window !== "undefined") {
+      (window as unknown as Record<string, unknown>).__cy = cy;
     }
 
     // Track zoom percentage
@@ -146,31 +162,87 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     // Node selection
     cy.on("tap", "node", (evt) => {
       const fullPath = evt.target.data("fullPath") as string;
-      const file = files.find((f) => f.path === fullPath);
-      onSelectFile(file ?? null);
+      const file = filesRef.current.find((f) => f.path === fullPath);
+      onSelectFileRef.current(file ?? null);
     });
 
     // Background tap
     cy.on("tap", (evt) => {
       if (evt.target === cy) {
-        onSelectFile(null);
+        onSelectFileRef.current(null);
       }
     });
 
-    // Run layout with safe fit
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
+    // Run initial layout with safe fit
+    runLayoutWithSafeFit(cy, layoutNameRef.current || initialLayoutRef.current, 40, 0.42);
 
     return () => {
       resizeObserver.disconnect();
       cy.destroy();
       if (cyRef.current === cy) {
         cyRef.current = null;
-        if (typeof window !== "undefined" && (window as any).__cy === cy) {
-          (window as any).__cy = null;
+        if (import.meta.env.DEV && typeof window !== "undefined") {
+          const win = window as unknown as Record<string, unknown>;
+          if (win.__cy === cy) {
+            win.__cy = null;
+          }
         }
       }
     };
-  }, [elements, layoutName]);
+  }, [elements]);
+
+  // Run layout when layoutName changes without destroying Cytoscape instance
+  const isFirstLayoutEffect = useRef(true);
+  useEffect(() => {
+    if (isFirstLayoutEffect.current) {
+      isFirstLayoutEffect.current = false;
+      return;
+    }
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed() || cy.elements().length === 0) return;
+    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
+  }, [layoutName]);
+
+  // Sync theme changes without resetting layout or zoom
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    cy.style(getGraphStyles(theme)).update();
+  }, [theme]);
+
+  // Apply viewMode ("map" | "symbols" | "imports") styling
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+
+    const allNodes = cy.nodes();
+    const allEdges = cy.edges();
+    allNodes.removeClass(
+      "mode-symbols-dense mode-symbols-light mode-imports-hub mode-isolated"
+    );
+    allEdges.removeClass("edge-mode-imports");
+
+    if (viewMode === "symbols") {
+      allNodes.forEach((node) => {
+        const count = Number(node.data("symbolCount") ?? 0);
+        if (count >= 5) {
+          node.addClass("mode-symbols-dense");
+        } else if (count === 0) {
+          node.addClass("mode-symbols-light");
+        }
+      });
+    } else if (viewMode === "imports") {
+      allEdges.addClass("edge-mode-imports");
+      allNodes.forEach((node) => {
+        const degree = node.connectedEdges().length;
+        if (degree >= 4) {
+          node.addClass("mode-imports-hub");
+        } else if (degree === 0) {
+          node.addClass("mode-isolated");
+        }
+      });
+    }
+  }, [viewMode, elements]);
 
   // Handle Layered Highlights: Selection & Change Impact Traversal
   useEffect(() => {
@@ -356,6 +428,41 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
   }
 
+  function handleExportPng() {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    const bg = theme === "dark" ? "#10141D" : "#FAFBFC";
+    const blob = cy.png({
+      output: "blob",
+      full: true,
+      scale: 2,
+      bg,
+    }) as unknown as Blob;
+    const safeRepo = repositoryName.replace(/[^A-Za-z0-9_.-]+/g, "-");
+    triggerBlobDownload(blob, `${safeRepo}-dependency-graph.png`);
+  }
+
+  function handleExportSvg() {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    const svg = exportGraphToSvg(cy, theme);
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const safeRepo = repositoryName.replace(/[^A-Za-z0-9_.-]+/g, "-");
+    triggerBlobDownload(blob, `${safeRepo}-dependency-graph.svg`);
+  }
+
+  useEffect(() => {
+    if (exportPngTrigger) {
+      handleExportPng();
+    }
+  }, [exportPngTrigger]);
+
+  useEffect(() => {
+    if (exportSvgTrigger) {
+      handleExportSvg();
+    }
+  }, [exportSvgTrigger]);
+
   return (
     <section className="atlas-graph-workspace">
       {/* Precision Header */}
@@ -450,6 +557,26 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
             >
               <Maximize2 size={13} />
               <span>Fit Map</span>
+            </button>
+
+            <button
+              type="button"
+              className="action-pill-btn"
+              onClick={handleExportPng}
+              title="Export high-DPI PNG image"
+            >
+              <FileImage size={13} />
+              <span>PNG</span>
+            </button>
+
+            <button
+              type="button"
+              className="action-pill-btn"
+              onClick={handleExportSvg}
+              title="Export vector SVG diagram"
+            >
+              <Download size={13} />
+              <span>SVG</span>
             </button>
           </div>
         )}

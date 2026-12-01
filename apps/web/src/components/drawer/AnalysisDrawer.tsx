@@ -6,14 +6,29 @@ import {
   Flame,
   Activity,
   CheckCircle2,
+  AlertTriangle,
+  Bookmark,
+  FileJson,
+  FileText,
 } from "lucide-react";
-import type { AnalyzedFile, ChangeImpactReport, RepositoryAnalysis } from "../../api";
+import {
+  formatImpactReportMarkdown,
+  type AnalyzedFile,
+  type ChangeImpactReport,
+  type RepositoryAnalysis,
+  type SavedImpactReport,
+} from "../../api";
+import { triggerBlobDownload } from "../graph/graphExport";
 
 interface AnalysisDrawerProps {
   analysis: RepositoryAnalysis | null;
   impactReport: ChangeImpactReport | null;
   selectedFile: AnalyzedFile | null;
   onSelectFile: (file: AnalyzedFile) => void;
+  savedReports?: SavedImpactReport[];
+  onSaveImpactReport?: () => Promise<void> | void;
+  savingImpactReport?: boolean;
+  onLoadSavedReport?: (report: ChangeImpactReport) => void;
 }
 
 type DrawerTab = "overview" | "impact" | "scan-log";
@@ -27,6 +42,10 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
   impactReport,
   selectedFile,
   onSelectFile,
+  savedReports = [],
+  onSaveImpactReport,
+  savingImpactReport = false,
+  onLoadSavedReport,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DrawerTab>("overview");
@@ -132,6 +151,23 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
   }, [analysis]);
 
   const getFileName = (path: string) => path.split("/").pop() ?? path;
+
+  const parseErrors = analysis?.summary?.parseErrors ?? 0;
+
+  function handleExportImpactJson() {
+    if (!analysis || !impactReport) return;
+    const blob = new Blob([JSON.stringify(impactReport, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    triggerBlobDownload(blob, `${analysis.repository}-impact-report.json`);
+  }
+
+  function handleExportImpactMarkdown() {
+    if (!analysis || !impactReport) return;
+    const md = formatImpactReportMarkdown(analysis.repository, impactReport);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    triggerBlobDownload(blob, `${analysis.repository}-impact-report.md`);
+  }
 
   if (!analysis) {
     return null;
@@ -303,6 +339,36 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                     </span>
                   </div>
 
+                  <div className="impact-actions-bar">
+                    {onSaveImpactReport && (
+                      <button
+                        type="button"
+                        className="impact-action-btn font-mono"
+                        onClick={() => void onSaveImpactReport()}
+                        disabled={savingImpactReport}
+                      >
+                        <Bookmark size={12} />
+                        <span>{savingImpactReport ? "Saving..." : "Save Report"}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="impact-action-btn font-mono"
+                      onClick={handleExportImpactJson}
+                    >
+                      <FileJson size={12} />
+                      <span>Export JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="impact-action-btn font-mono"
+                      onClick={handleExportImpactMarkdown}
+                    >
+                      <FileText size={12} />
+                      <span>Export Markdown</span>
+                    </button>
+                  </div>
+
                   <div className="impact-tree-grid">
                     {impactReport.impactedFiles.map((item) => (
                       <div key={item.path} className="impact-tree-card">
@@ -332,6 +398,33 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                   <p>Select any file in the workspace and click &ldquo;Analyze Change Impact&rdquo; to trace propagation chains.</p>
                 </div>
               )}
+
+              {savedReports.length > 0 && (
+                <div className="saved-reports-section">
+                  <span className="drawer-card-label">SAVED IMPACT REPORTS ({savedReports.length})</span>
+                  <ul className="saved-reports-list">
+                    {savedReports.slice(0, 5).map((sr) => (
+                      <li key={sr.id} className="saved-report-item font-mono">
+                        <div className="saved-report-meta">
+                          <span className="saved-report-file">{sr.report.changedFile}</span>
+                          <span className="saved-report-sub">
+                            {sr.report.totalImpactedFiles} affected · {new Date(sr.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                        {onLoadSavedReport && (
+                          <button
+                            type="button"
+                            className="table-action-btn font-mono"
+                            onClick={() => onLoadSavedReport(sr.report)}
+                          >
+                            Load →
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
@@ -341,11 +434,21 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
               <div className="health-stat-cards-row">
                 <div className="health-card">
                   <div className="card-top">
-                    <CheckCircle2 size={16} className="text-green" />
+                    {parseErrors > 0 ? (
+                      <AlertTriangle size={16} className="text-amber" />
+                    ) : (
+                      <CheckCircle2 size={16} className="text-green" />
+                    )}
                     <span className="health-label">AST PARSE HEALTH</span>
                   </div>
-                  <span className="health-val font-mono">100% Valid</span>
-                  <span className="health-sub">0 syntax errors across {analysis.totalFiles} files</span>
+                  <span className="health-val font-mono">
+                    {parseErrors > 0
+                      ? `${parseErrors} Parse Error${parseErrors > 1 ? "s" : ""}`
+                      : "100% Valid"}
+                  </span>
+                  <span className="health-sub">
+                    {parseErrors} syntax {parseErrors === 1 ? "error" : "errors"} across {analysis.totalFiles} files
+                  </span>
                 </div>
 
                 <div className="health-card">

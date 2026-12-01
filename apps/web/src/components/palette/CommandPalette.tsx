@@ -16,6 +16,10 @@ import {
   Flame,
   ArrowRight,
   RefreshCw,
+  Sun,
+  Moon,
+  FileImage,
+  Download,
 } from "lucide-react";
 import type { AnalyzedFile, RepositoryAnalysis } from "../../api";
 
@@ -33,6 +37,10 @@ interface CommandPaletteProps {
   onOpenSourceModal: () => void;
   onOpenAbout: () => void;
   onRescan?: () => void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
+  onExportPng?: () => void;
+  onExportSvg?: () => void;
   initialMode?: "all" | "files";
 }
 
@@ -50,6 +58,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenSourceModal,
   onOpenAbout,
   onRescan,
+  theme = "light",
+  onToggleTheme,
+  onExportPng,
+  onExportSvg,
   initialMode = "all",
 }) => {
   const [search, setSearch] = useState("");
@@ -62,10 +74,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [isOpen]);
 
-  // Collect all files
+  // Collect all files and cap rendered matches to top 50
   const filesList = useMemo(() => {
     return analysis?.files ?? [];
   }, [analysis]);
+
+  const visibleFiles = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matched = q
+      ? filesList.filter((f) => f.path.toLowerCase().includes(q))
+      : filesList;
+    return matched.slice(0, 50);
+  }, [filesList, search]);
 
   // Collect top symbols (up to 50 for snappy search)
   const symbolsList = useMemo(() => {
@@ -128,8 +148,80 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </Command.Empty>
 
             {/* 1. NAVIGATION & WORKSPACE */}
-            <Command.Group heading="NAVIGATION & WORKSPACE" className="palette-group">
-              <Command.Item
+            {initialMode !== "files" && (
+              <>
+                <Command.Group heading="NAVIGATION & WORKSPACE" className="palette-group">
+                {onToggleTheme && (
+                  <Command.Item
+                    value={`toggle theme dark light mode appearance ${theme}`}
+                    className="palette-item"
+                    onSelect={() => {
+                      onClose();
+                      onToggleTheme();
+                    }}
+                  >
+                    <div className="palette-item-icon">
+                      {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+                    </div>
+                    <div className="palette-item-content">
+                      <span className="palette-item-title">
+                        Switch to {theme === "dark" ? "Light" : "Dark"} Mode
+                      </span>
+                      <span className="palette-item-sub">
+                        Toggle workspace and graph canvas color theme
+                      </span>
+                    </div>
+                    <div className="palette-item-meta">
+                      <span className="palette-action-tag font-mono">Theme</span>
+                    </div>
+                  </Command.Item>
+                )}
+
+                {onExportPng && analysis && (
+                  <Command.Item
+                    value="export graph png image high dpi"
+                    className="palette-item"
+                    onSelect={() => {
+                      onClose();
+                      onExportPng();
+                    }}
+                  >
+                    <div className="palette-item-icon">
+                      <FileImage size={15} />
+                    </div>
+                    <div className="palette-item-content">
+                      <span className="palette-item-title">Export Dependency Graph as PNG</span>
+                      <span className="palette-item-sub">Download high-DPI raster image of current graph</span>
+                    </div>
+                    <div className="palette-item-meta">
+                      <span className="palette-action-tag font-mono">Export</span>
+                    </div>
+                  </Command.Item>
+                )}
+
+                {onExportSvg && analysis && (
+                  <Command.Item
+                    value="export graph svg vector diagram"
+                    className="palette-item"
+                    onSelect={() => {
+                      onClose();
+                      onExportSvg();
+                    }}
+                  >
+                    <div className="palette-item-icon">
+                      <Download size={15} />
+                    </div>
+                    <div className="palette-item-content">
+                      <span className="palette-item-title">Export Dependency Graph as SVG</span>
+                      <span className="palette-item-sub">Download scalable vector diagram of current graph</span>
+                    </div>
+                    <div className="palette-item-meta">
+                      <span className="palette-action-tag font-mono">Export</span>
+                    </div>
+                  </Command.Item>
+                )}
+
+                <Command.Item
                 value="toggle repository explorer file tree sidebar alt+1"
                 className="palette-item"
                 onSelect={() => {
@@ -343,10 +435,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 </Command.Item>
               </Command.Group>
             )}
+              </>
+            )}
 
             {/* 4. WORKSPACE FILES */}
-            <Command.Group heading={`WORKSPACE FILES (${filesList.length})`} className="palette-group">
-              {filesList.map((file) => {
+            <Command.Group
+              heading={`WORKSPACE FILES (${visibleFiles.length}${filesList.length > 50 ? ` of ${filesList.length}` : ""})`}
+              className="palette-group"
+            >
+              {visibleFiles.map((file) => {
                 const base = file.path.split("/").pop() ?? file.path;
                 const isSelected = selectedFile?.path === file.path;
                 return (
@@ -383,7 +480,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </Command.Group>
 
             {/* 5. AST SYMBOLS */}
-            {symbolsList.length > 0 && (
+            {initialMode !== "files" && symbolsList.length > 0 && (
               <Command.Group heading={`AST SYMBOLS (${symbolsList.length})`} className="palette-group">
                 {symbolsList.slice(0, 50).map((sym, idx) => (
                   <Command.Item

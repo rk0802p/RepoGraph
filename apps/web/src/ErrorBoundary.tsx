@@ -37,22 +37,23 @@ export class ErrorBoundary extends Component<Props, State> {
           alignItems: 'center',
           justifyContent: 'center',
           height: '100vh',
-          backgroundColor: '#0f172a',
-          color: '#f8fafc',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
+          backgroundColor: 'var(--color-app)',
+          color: 'var(--color-text-primary)',
+          fontFamily: 'var(--font-ui)',
           padding: '24px',
           textAlign: 'center'
         }}>
           <h1 style={{ fontSize: '1.75rem', marginBottom: '12px' }}>⚠️ Something went wrong</h1>
-          <p style={{ color: '#94a3b8', maxWidth: '500px', marginBottom: '24px' }}>
+          <p style={{ color: 'var(--color-text-secondary)', maxWidth: '500px', marginBottom: '24px' }}>
             RepoGraph encountered an unexpected client error while rendering the graph visualization or interface.
           </p>
           <pre style={{
-            background: '#1e293b',
+            background: 'var(--color-panel-secondary)',
+            border: '1px solid var(--color-border)',
             padding: '12px 16px',
             borderRadius: '6px',
             fontSize: '0.85rem',
-            color: '#f87171',
+            color: 'var(--color-danger)',
             maxWidth: '650px',
             overflowX: 'auto',
             marginBottom: '24px',
@@ -64,8 +65,8 @@ export class ErrorBoundary extends Component<Props, State> {
             onClick={this.handleReset}
             style={{
               padding: '10px 20px',
-              backgroundColor: '#3b82f6',
-              color: '#ffffff',
+              backgroundColor: 'var(--color-accent)',
+              color: 'var(--color-text-inverse)',
               border: 'none',
               borderRadius: '6px',
               fontWeight: 500,

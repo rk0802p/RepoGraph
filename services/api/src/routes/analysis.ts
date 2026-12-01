@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import {
@@ -9,11 +10,13 @@ import {
   type IndexedSymbol,
   type AssistantCitation,
   type SymbolKind,
+  type SavedImpactReport,
 } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { buildDependencyGraph } from '../services/dependencyGraph.js';
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
+import { snapshotStore } from '../services/snapshotStore.js';
 
 export const analysisRouter = Router();
 
@@ -298,5 +301,68 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
   } catch (error) {
     console.error('Impact analysis failed:', error);
     res.status(500).json({ error: 'Failed to execute change-impact analysis' });
+  }
+});
+
+/**
+ * POST /api/repositories/:id/impact-reports
+ * Persists a ChangeImpactReport snapshot in the AnalysisStore
+ * (interface hook for PostgreSQL analyses + impact_findings).
+ */
+analysisRouter.post('/:id/impact-reports', async (req: Request, res: Response) => {
+  try {
+    const resolved = await resolveRepository(req.params.id);
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const body = req.body as {
+      report?: SavedImpactReport['report'];
+    };
+
+    if (!body?.report || typeof body.report.changedFile !== 'string') {
+      res.status(400).json({
+        error: 'Request body must include a valid "report" object with "changedFile".',
+      });
+      return;
+    }
+
+    const saved: SavedImpactReport = {
+      id: `impact-${crypto.randomUUID().slice(0, 8)}`,
+      repositoryId: resolved.repository,
+      repositoryName: resolved.repository,
+      createdAt: new Date().toISOString(),
+      report: body.report,
+    };
+
+    snapshotStore.saveImpactReport(saved);
+    res.status(201).json(saved);
+  } catch (error) {
+    console.error('Failed to save impact report:', error);
+    res.status(500).json({ error: 'Failed to save impact report' });
+  }
+});
+
+/**
+ * GET /api/repositories/:id/impact-reports
+ * Lists saved impact reports for a repository.
+ */
+analysisRouter.get('/:id/impact-reports', async (req: Request, res: Response) => {
+  try {
+    const resolved = await resolveRepository(req.params.id);
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const reports = snapshotStore.listImpactReports(resolved.repository);
+    res.status(200).json({
+      repository: resolved.repository,
+      reports,
+    });
+  } catch (error) {
+    console.error('Failed to list impact reports:', error);
+    res.status(500).json({ error: 'Failed to list saved impact reports' });
   }
 });

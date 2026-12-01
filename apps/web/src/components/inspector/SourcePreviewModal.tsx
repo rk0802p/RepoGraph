@@ -1,22 +1,25 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Copy, Check, X } from "lucide-react";
 import { fetchFileContent, type FileContentResponse } from "../../api";
 
 interface SourcePreviewModalProps {
   repositoryName: string;
   filePath: string;
+  highlightLine?: number | null;
   onClose: () => void;
 }
 
 export const SourcePreviewModal: React.FC<SourcePreviewModalProps> = ({
   repositoryName,
   filePath,
+  highlightLine = null,
   onClose,
 }) => {
   const [data, setData] = useState<FileContentResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const highlightRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,6 +54,12 @@ export const SourcePreviewModal: React.FC<SourcePreviewModalProps> = ({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    if (data && !loading && highlightLine && highlightRef.current) {
+      highlightRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [data, loading, highlightLine]);
 
   function handleCopy() {
     if (data?.content) {
@@ -113,14 +122,22 @@ export const SourcePreviewModal: React.FC<SourcePreviewModalProps> = ({
           {data && !loading && (
             <pre className="code-viewer-pre font-mono">
               <code>
-                {lines.map((line, idx) => (
-                  <div key={idx} className="code-line">
-                    <span className="line-number" aria-hidden="true">
-                      {idx + 1}
-                    </span>
-                    <span className="line-text">{line || " "}</span>
-                  </div>
-                ))}
+                {lines.map((line, idx) => {
+                  const lineNumber = idx + 1;
+                  const isHighlighted = highlightLine === lineNumber;
+                  return (
+                    <div
+                      key={idx}
+                      ref={isHighlighted ? highlightRef : undefined}
+                      className={`code-line${isHighlighted ? " highlighted" : ""}`}
+                    >
+                      <span className="line-number" aria-hidden="true">
+                        {lineNumber}
+                      </span>
+                      <span className="line-text">{line || " "}</span>
+                    </div>
+                  );
+                })}
               </code>
             </pre>
           )}

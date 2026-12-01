@@ -80,7 +80,8 @@ export function checkApiHealth(): Promise<ApiHealth> {
 }
 
 export function analyzeRepository(
-  repositoryPath: string
+  repositoryPath: string,
+  signal?: AbortSignal
 ): Promise<RepositoryAnalysis> {
   return request<RepositoryAnalysis>("/api/repositories/analyze", {
     method: "POST",
@@ -88,6 +89,7 @@ export function analyzeRepository(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ path: repositoryPath }),
+    signal,
   });
 }
 
@@ -176,4 +178,59 @@ export function analyzeChangeImpact(
       file: filePath,
     }),
   });
+}
+
+export function saveImpactReport(
+  repositoryId: string,
+  report: ChangeImpactReport
+): Promise<SavedImpactReport> {
+  return request<SavedImpactReport>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/impact-reports`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ report }),
+    }
+  );
+}
+
+export function fetchSavedImpactReports(
+  repositoryId: string
+): Promise<{ repository: string; reports: SavedImpactReport[] }> {
+  return request<{ repository: string; reports: SavedImpactReport[] }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/impact-reports`
+  );
+}
+
+export function formatImpactReportMarkdown(
+  repositoryName: string,
+  report: ChangeImpactReport
+): string {
+  const lines: string[] = [
+    `# Change Impact Report: ${repositoryName}`,
+    ``,
+    `- **Changed File:** \`${report.changedFile}\``,
+    `- **Total Impacted Files:** ${report.totalImpactedFiles}`,
+    `- **Direct Dependents:** ${report.directDependents}`,
+    `- **Transitive Dependents:** ${report.transitiveDependents}`,
+    ``,
+    `## Impacted Files`,
+    ``,
+  ];
+
+  if (report.impactedFiles.length === 0) {
+    lines.push(`No impacted dependents found.`);
+  } else {
+    for (const item of report.impactedFiles) {
+      lines.push(
+        `- \`${item.path}\` (${item.relationship}, distance ${item.distance}) — chain: ${item.dependencyChain
+          .map((p) => `\`${p}\``)
+          .join(" → ")}`
+      );
+    }
+  }
+
+  return lines.join("\n");
 }
