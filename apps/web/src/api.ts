@@ -91,6 +91,64 @@ export function analyzeRepository(
   });
 }
 
+const GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
+
+export function validateGitHubUrlClient(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return "Enter a GitHub repository URL.";
+  }
+  if (trimmed.includes("\0") || /[;&|`$(){}<>\n\r\t\\'\s"]/.test(trimmed)) {
+    return "URL contains disallowed characters.";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "Invalid URL format. Expected https://github.com/<owner>/<repo>.";
+  }
+  if (parsed.protocol !== "https:") {
+    return "Only https:// GitHub URLs are allowed.";
+  }
+  if (parsed.hostname.toLowerCase() !== "github.com") {
+    return "Only github.com repositories are supported.";
+  }
+  if (parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) {
+    return "URL must not include credentials, ports, query strings, or fragments.";
+  }
+  const segments = parsed.pathname.replace(/^\/+/, "").split("/");
+  if (segments.length !== 2) {
+    return "URL must match https://github.com/<owner>/<repo>.";
+  }
+  const [owner, rawRepo] = segments;
+  const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+  if (
+    !owner ||
+    !repo ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".." ||
+    !GITHUB_SEGMENT_REGEX.test(owner) ||
+    !GITHUB_SEGMENT_REGEX.test(repo)
+  ) {
+    return "Invalid GitHub owner or repository name.";
+  }
+  return null;
+}
+
+export function cloneAndAnalyzeRepository(
+  url: string
+): Promise<RepositoryAnalysis> {
+  return request<RepositoryAnalysis>("/api/repositories/clone-analyze", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ url: url.trim() }),
+  });
+}
+
 export function listRepositories(): Promise<RepositoriesListResponse> {
   return request<RepositoriesListResponse>("/api/repositories");
 }

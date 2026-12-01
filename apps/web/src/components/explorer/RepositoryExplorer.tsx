@@ -9,13 +9,18 @@ import {
   Activity,
   X,
 } from "lucide-react";
-import type { AnalyzedFile, RepositoryAnalysis } from "../../api";
+import {
+  validateGitHubUrlClient,
+  type AnalyzedFile,
+  type RepositoryAnalysis,
+} from "../../api";
 import { FileTree } from "./FileTree";
 
 interface RepositoryExplorerProps {
   repositoryPath: string;
   onRepositoryPathChange: (path: string) => void;
   onAnalyze: (path: string) => void;
+  onCloneGitHubRepo?: (url: string) => Promise<void> | void;
   loading: boolean;
   error: string | null;
   analysis: RepositoryAnalysis | null;
@@ -32,6 +37,7 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   repositoryPath,
   onRepositoryPathChange,
   onAnalyze,
+  onCloneGitHubRepo,
   loading,
   error,
   analysis,
@@ -45,11 +51,32 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   const [treeSearch, setTreeSearch] = useState("");
   const [selectedLanguage, setSelectedLanguage] = useState<string>("all");
   const [showTests, setShowTests] = useState(true);
+  const [githubUrlInput, setGithubUrlInput] = useState("");
+  const [githubUrlError, setGithubUrlError] = useState<string | null>(null);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (repositoryPath.trim()) {
       onAnalyze(repositoryPath.trim());
+    }
+  }
+
+  async function handleGithubCloneSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onCloneGitHubRepo) return;
+    const validationError = validateGitHubUrlClient(githubUrlInput);
+    if (validationError) {
+      setGithubUrlError(validationError);
+      return;
+    }
+    setGithubUrlError(null);
+    try {
+      await onCloneGitHubRepo(githubUrlInput.trim());
+      setGithubUrlInput("");
+    } catch (err: unknown) {
+      setGithubUrlError(
+        err instanceof Error ? err.message : "Failed to clone GitHub repository."
+      );
     }
   }
 
@@ -157,7 +184,34 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
           </button>
         </form>
 
-        {error && <div className="target-error-banner font-mono">{error}</div>}
+        {onCloneGitHubRepo && (
+          <form onSubmit={handleGithubCloneSubmit} className="target-input-row" style={{ marginTop: 6 }}>
+            <input
+              type="url"
+              value={githubUrlInput}
+              onChange={(e) => {
+                setGithubUrlInput(e.target.value);
+                if (githubUrlError) setGithubUrlError(null);
+              }}
+              placeholder="Clone GitHub URL (https://github.com/owner/repo)"
+              className="target-input font-mono"
+              disabled={loading}
+              aria-label="Clone GitHub URL"
+            />
+            <button
+              type="submit"
+              className="target-submit-btn"
+              disabled={loading || !githubUrlInput.trim()}
+              title="Clone and analyze public GitHub repository"
+            >
+              {loading ? <span className="mini-spinner" /> : "Clone"}
+            </button>
+          </form>
+        )}
+
+        {(githubUrlError || error) && (
+          <div className="target-error-banner font-mono">{githubUrlError || error}</div>
+        )}
       </div>
 
       {/* 2. TAB SWITCHER: WORKSPACE vs INSIGHTS */}

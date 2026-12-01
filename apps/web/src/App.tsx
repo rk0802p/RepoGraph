@@ -3,6 +3,7 @@ import {
   analyzeChangeImpact,
   analyzeRepository,
   checkApiHealth,
+  cloneAndAnalyzeRepository,
   listRepositories,
   type AnalyzedFile,
   type ApiHealth,
@@ -163,6 +164,34 @@ export function App() {
     performAnalysis(repoName);
   }
 
+  // Clone and analyze a remote GitHub repository URL
+  async function handleCloneGitHubRepo(url: string) {
+    clearImpactState();
+    setLoading(true);
+    setError(null);
+    setSelectedFile(null);
+
+    try {
+      const result = await cloneAndAnalyzeRepository(url);
+      setAnalysis(result);
+      setRepositoryPath(result.repositoryId || result.repository);
+      listRepositories()
+        .then((res) => {
+          if (res.repositories.length > 0) {
+            setAvailableRepos(res.repositories);
+          }
+        })
+        .catch(() => {});
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to clone GitHub repository.";
+      setError(msg);
+      setAnalysis(null);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }
+
   // Handle file selection
   function handleSelectFile(file: AnalyzedFile | null) {
     if (selectedFile?.path !== file?.path) {
@@ -254,6 +283,7 @@ export function App() {
         isInspectorOpen={isInspectorOpen}
         onToggleInspector={() => setIsInspectorOpen((v) => !v)}
         onRescan={() => performAnalysis(repositoryPath)}
+        onCloneGitHubRepo={handleCloneGitHubRepo}
         loading={loading}
       />
 
@@ -264,6 +294,7 @@ export function App() {
           repositoryPath={repositoryPath}
           onRepositoryPathChange={setRepositoryPath}
           onAnalyze={performAnalysis}
+          onCloneGitHubRepo={handleCloneGitHubRepo}
           loading={loading}
           error={error}
           analysis={analysis}

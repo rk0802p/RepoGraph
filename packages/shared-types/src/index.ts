@@ -389,6 +389,8 @@ export interface AnalysisSummary {
 
 export interface RepositoryAnalysis {
   scanId: string;
+  repositoryId?: string;
+  remoteUrl?: string;
   repository: string;
   totalFiles: number;
   files: AnalyzedFile[];

@@ -5,6 +5,7 @@ import { scanRepository } from '../services/repositoryScanner.js';
 import { analyzeRepository } from '../services/repositoryAnalyzer.js';
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
+import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoService.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
 import { readFile, stat, realpath } from 'node:fs/promises';
@@ -35,6 +36,13 @@ function handleRepositoryError(
   res: Response,
   operation: string
 ): void {
+  if (error instanceof RemoteRepoError) {
+    res.status(error.statusCode).json({
+      error: error.message,
+    });
+    return;
+  }
+
   if (
     typeof error === 'object' &&
     error !== null &&
@@ -173,6 +181,67 @@ repositoriesRouter.post('/analyze', async (req: Request, res: Response) => {
   }
 });
 
+// POST /api/repositories/clone-analyze (Hardened Remote GitHub Clone + AST Analysis)
+repositoriesRouter.post('/clone-analyze', async (req: Request, res: Response) => {
+  try {
+    const cloned = await cloneRemoteRepository(req.body?.url);
+    const resolved = await resolveRepository(cloned.id);
+
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const analysis = await analyzeRepository(
+      resolved.rootDirectory,
+      cloned.repoName,
+      {
+        repositoryId: cloned.id,
+        workspacePackages: 'workspacePackages' in resolved ? resolved.workspacePackages : undefined,
+        commitSha: 'commitSha' in resolved ? resolved.commitSha : undefined,
+        branch: 'branch' in resolved ? resolved.branch : undefined,
+      }
+    );
+
+    const nowIso = new Date().toISOString();
+    const existingRepo = registeredRepositories.get(cloned.id);
+    const defaultBranch = ('branch' in resolved && resolved.branch) ? resolved.branch : 'main';
+
+    registeredRepositories.set(cloned.id, {
+      id: cloned.id,
+      name: cloned.repoName,
+      provider: 'github',
+      remoteUrl: cloned.canonicalUrl,
+      defaultBranch,
+      createdAt: existingRepo?.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+
+    registeredRevisions.set(cloned.id, [
+      {
+        id: `rev-${Date.now()}`,
+        repositoryId: cloned.id,
+        commitSha: ('commitSha' in resolved && resolved.commitSha) ? resolved.commitSha : 'HEAD',
+        branch: defaultBranch,
+        status: 'ready',
+        progressPercent: 100,
+        indexedAt: nowIso,
+        totalFiles: analysis.totalFiles,
+        totalSymbols: analysis.summary.totalSymbols,
+        totalEdges: analysis.summary.totalEdges,
+      },
+    ]);
+
+    res.status(200).json({
+      ...analysis,
+      repositoryId: cloned.id,
+      remoteUrl: cloned.canonicalUrl,
+    });
+  } catch (error) {
+    handleRepositoryError(error, res, 'Remote repository clone');
+  }
+});
+
 // POST /api/repositories/impact (Change-Impact Graph Traversal)
 repositoriesRouter.post('/impact', async (req: Request, res: Response) => {
   try {
@@ -233,7 +302,12 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
   // If not in registered map, try to resolve as a directory name
   if (!repo) {
     const registered = registeredRepositories.get(repoId);
-    const resolved = await resolveRepository(registered ? registered.name : repoId);
+    const lookupKey = registered
+      ? registered.provider === 'github'
+        ? registered.id
+        : registered.name
+      : repoId;
+    const resolved = await resolveRepository(lookupKey);
     if (!('error' in resolved)) {
       repo = {
         id: repoId,
@@ -383,7 +457,12 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     }
 
     const registered = registeredRepositories.get(repoId);
-    const resolved = await resolveRepository(registered ? registered.name : repoId);
+    const lookupKey = registered
+      ? registered.provider === 'github'
+        ? registered.id
+        : registered.name
+      : repoId;
+    const resolved = await resolveRepository(lookupKey);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;

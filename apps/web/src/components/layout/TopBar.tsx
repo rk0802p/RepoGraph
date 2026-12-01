@@ -10,7 +10,11 @@ import {
   Check,
   RefreshCw,
 } from "lucide-react";
-import type { ApiHealth, RepositoryItem } from "../../api";
+import {
+  validateGitHubUrlClient,
+  type ApiHealth,
+  type RepositoryItem,
+} from "../../api";
 
 interface TopBarProps {
   currentRepo: string;
@@ -30,6 +34,7 @@ interface TopBarProps {
   isInspectorOpen?: boolean;
   onToggleInspector?: () => void;
   onRescan?: () => void;
+  onCloneGitHubRepo?: (url: string) => Promise<void> | void;
   loading?: boolean;
 }
 
@@ -47,10 +52,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   isInspectorOpen = true,
   onToggleInspector,
   onRescan,
+  onCloneGitHubRepo,
   loading = false,
 }) => {
   const [isRepoDropdownOpen, setIsRepoDropdownOpen] = useState(false);
   const [customRepoInput, setCustomRepoInput] = useState("");
+  const [githubUrlInput, setGithubUrlInput] = useState("");
+  const [githubUrlError, setGithubUrlError] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Close dropdown on click outside
@@ -70,6 +78,26 @@ export const TopBar: React.FC<TopBarProps> = ({
       onSelectRepo(customRepoInput.trim());
       setIsRepoDropdownOpen(false);
       setCustomRepoInput("");
+    }
+  }
+
+  async function handleGithubCloneSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onCloneGitHubRepo) return;
+    const validationError = validateGitHubUrlClient(githubUrlInput);
+    if (validationError) {
+      setGithubUrlError(validationError);
+      return;
+    }
+    setGithubUrlError(null);
+    try {
+      await onCloneGitHubRepo(githubUrlInput.trim());
+      setGithubUrlInput("");
+      setIsRepoDropdownOpen(false);
+    } catch (err: unknown) {
+      setGithubUrlError(
+        err instanceof Error ? err.message : "Failed to clone GitHub repository."
+      );
     }
   }
 
@@ -161,6 +189,41 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </button>
                 </div>
               </form>
+
+              {onCloneGitHubRepo && (
+                <>
+                  <div className="dropdown-divider" />
+                  <form onSubmit={handleGithubCloneSubmit} className="dropdown-form">
+                    <label htmlFor="topbar-github-url-input" className="dropdown-input-label">
+                      CLONE GITHUB URL
+                    </label>
+                    <div className="dropdown-input-row">
+                      <input
+                        id="topbar-github-url-input"
+                        type="url"
+                        value={githubUrlInput}
+                        onChange={(e) => {
+                          setGithubUrlInput(e.target.value);
+                          if (githubUrlError) setGithubUrlError(null);
+                        }}
+                        placeholder="https://github.com/owner/repo"
+                        className="dropdown-input font-mono"
+                        disabled={loading}
+                      />
+                      <button
+                        type="submit"
+                        className="dropdown-submit-btn"
+                        disabled={loading || !githubUrlInput.trim()}
+                      >
+                        {loading ? <span className="mini-spinner" /> : "Clone"}
+                      </button>
+                    </div>
+                    {githubUrlError && (
+                      <div className="target-error-banner font-mono">{githubUrlError}</div>
+                    )}
+                  </form>
+                </>
+              )}
             </div>
           )}
         </div>

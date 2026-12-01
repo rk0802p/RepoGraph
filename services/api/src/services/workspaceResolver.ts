@@ -3,6 +3,7 @@ import { realpath, stat, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import type { WorkspacePackageInfo } from '@repograph/shared-types';
 import { config, findMonorepoRoot } from '../config/index.js';
+import { getClonedRepositoryById } from './remoteRepoService.js';
 
 export type RepositoryResolution =
   | {
@@ -233,6 +234,22 @@ export async function resolveRepository(
       return {
         rootDirectory: rootDir,
         repository: path.basename(rootDir),
+        commitSha: fingerprint.commitSha,
+        branch: fingerprint.branch,
+        isMonorepo: workspacePackages.size > 0,
+        workspacePackages,
+      };
+    }
+
+    // Check registered remote GitHub clones by ID or owner/repo name
+    const clonedRepo = getClonedRepositoryById(rawPath);
+    if (clonedRepo) {
+      const resolvedCloneDir = await realpath(clonedRepo.targetDir);
+      const fingerprint = await getRepositoryFingerprint(resolvedCloneDir);
+      const workspacePackages = await discoverWorkspacePackages(resolvedCloneDir);
+      return {
+        rootDirectory: resolvedCloneDir,
+        repository: clonedRepo.repoName,
         commitSha: fingerprint.commitSha,
         branch: fingerprint.branch,
         isMonorepo: workspacePackages.size > 0,
