@@ -67,7 +67,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   const layoutNameRef = useRef<GraphLayoutName>(layoutName);
   layoutNameRef.current = layoutName;
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
-  const [zoomLevel, setZoomLevel] = useState(100);
+  const [zoomLevel, setZoomLevel] = useState(75);
 
   // Sync external activeLayout if provided
   useEffect(() => {
@@ -174,7 +174,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     // Run initial layout with safe fit
-    runLayoutWithSafeFit(cy, layoutNameRef.current || initialLayoutRef.current, 40, 0.42);
+    runLayoutWithSafeFit(cy, layoutNameRef.current || initialLayoutRef.current, 40, 0.75);
 
     return () => {
       resizeObserver.disconnect();
@@ -200,7 +200,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
     const cy = cyRef.current;
     if (!cy || cy.destroyed() || cy.elements().length === 0) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
+    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
   }, [layoutName]);
 
   // Sync theme changes without resetting layout or zoom
@@ -425,7 +425,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   function handleResetLayout() {
     const cy = cyRef.current;
     if (!cy || cy.destroyed()) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.42);
+    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
   }
 
   function handleExportPng() {

@@ -60,7 +60,7 @@ export function runLayoutWithSafeFit(
   cy: Core,
   layoutName: GraphLayoutName,
   padding: number = 40,
-  minReadableZoom: number = 0.42
+  minReadableZoom: number = 0.75
 ) {
   if (cy.destroyed()) return;
 
