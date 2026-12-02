@@ -69,12 +69,12 @@ describe("Phase 5 — SVG Graph Export, Theme Styles & Impact Serializers", () =
 
     const lightSvg = exportGraphToSvg(emptyCy, "light");
     assert.ok(lightSvg.startsWith("<svg "));
-    assert.ok(lightSvg.includes('fill="#FAFBFC"'));
+    assert.ok(lightSvg.includes('fill="#F7F6F5"'));
     assert.ok(lightSvg.endsWith("</svg>"));
 
     const darkSvg = exportGraphToSvg(emptyCy, "dark");
     assert.ok(darkSvg.startsWith("<svg "));
-    assert.ok(darkSvg.includes('fill="#10141D"'));
+    assert.ok(darkSvg.includes('fill="#111110"'));
     assert.ok(darkSvg.endsWith("</svg>"));
   });
 
@@ -111,7 +111,7 @@ describe("Phase 5 — SVG Graph Export, Theme Styles & Impact Serializers", () =
     assert.ok(lightSvg.includes(GRAPH_PALETTES.light.edgeImpact));
 
     const darkSvg = exportGraphToSvg(cy, "dark");
-    assert.ok(darkSvg.includes('fill="#10141D"'));
+    assert.ok(darkSvg.includes('fill="#111110"'));
     assert.ok(darkSvg.includes(GRAPH_PALETTES.dark.impactChangedFill));
     assert.ok(darkSvg.includes(GRAPH_PALETTES.dark.edgeImpact));
     assert.notEqual(lightSvg, darkSvg);

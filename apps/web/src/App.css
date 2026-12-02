@@ -1354,7 +1354,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg-app);
+  background-color: var(--color-app);
   position: relative;
   overflow: hidden;
 }
@@ -1363,10 +1363,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 46px;
+  height: 44px;
   padding: 0 16px;
-  background-color: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--color-panel);
+  border-bottom: 1px solid var(--color-border);
   z-index: 10;
   gap: 12px;
 }
@@ -1378,10 +1378,11 @@
 }
 
 .section-eyebrow {
+  font-family: var(--font-mono);
   font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
   text-transform: uppercase;
 }
 
@@ -1392,15 +1393,15 @@
 }
 
 .graph-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
   letter-spacing: -0.01em;
 }
 
 .graph-metrics-tag {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
 }
 
 .graph-toolbar-actions {
@@ -1412,9 +1413,9 @@
 .view-mode-tabs {
   display: inline-flex;
   align-items: center;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  background-color: var(--color-app);
+  border: 1px solid var(--color-border);
+  border-radius: 0px;
   padding: 2px;
   gap: 2px;
 }
@@ -1423,23 +1424,22 @@
   padding: 2px 8px;
   height: 22px;
   font-size: 11px;
-  font-weight: 500;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
+  font-weight: 400;
+  border-radius: 0px;
+  color: var(--color-text-secondary);
   background: transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .mode-tab:hover {
-  color: var(--text-primary);
+  color: var(--color-text-primary);
 }
 
 .mode-tab.active {
-  background-color: var(--bg-panel);
+  background-color: var(--color-panel);
   color: var(--color-accent);
-  box-shadow: var(--shadow-xs);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .layout-select-wrapper {
@@ -1449,20 +1449,19 @@
 .layout-select {
   height: 28px;
   padding: 0 8px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: 0px;
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--color-text-primary);
   cursor: pointer;
   outline: none;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .layout-select:hover {
-  background-color: var(--bg-panel);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+  border-color: var(--color-border-strong);
+  color: var(--color-accent);
 }
 
 .clear-impact-btn {
@@ -1471,14 +1470,14 @@
   gap: 4px;
   padding: 0 8px;
   height: 28px;
-  background-color: var(--color-impact-subtle);
+  background-color: var(--color-impact-soft);
   border: 1px solid var(--color-impact-border);
-  border-radius: var(--radius-sm);
+  border-radius: 0px;
   color: var(--color-impact);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .clear-impact-btn:hover {
@@ -1492,19 +1491,18 @@
   gap: 4px;
   padding: 0 8px;
   height: 28px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: 0px;
+  color: var(--color-text-secondary);
   font-size: 11px;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .action-pill-btn:hover {
-  background-color: var(--bg-panel);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+  border-color: var(--color-border-strong);
+  color: var(--color-accent);
 }
 
 /* Canvas Area */
@@ -1514,7 +1512,7 @@
   position: relative;
   overflow: hidden;
   background-color: var(--graph-canvas-bg);
-  background-image: radial-gradient(var(--graph-dot-color) 1.5px, transparent 1.5px);
+  background-image: radial-gradient(var(--graph-dot-color) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -1527,11 +1525,11 @@
   z-index: 1;
 }
 
-/* Floating Zoom Bar (Linear / Raycast Style) */
+/* Floating Zoom Bar (Sharp Editorial) */
 .floating-controls-cluster {
   position: absolute;
-  bottom: 20px;
-  right: 20px;
+  bottom: 16px;
+  right: 16px;
   z-index: 15;
   display: flex;
   align-items: center;
@@ -1542,11 +1540,11 @@
 .floating-zoom-bar {
   display: inline-flex;
   align-items: center;
-  height: 32px;
+  height: 30px;
   background-color: var(--color-panel);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
+  box-shadow: none;
   padding: 2px 6px;
   gap: 4px;
 }
@@ -1557,22 +1555,22 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 50%;
+  border-radius: 0px;
   color: var(--color-text-secondary);
   background: transparent;
   cursor: pointer;
-  transition: all var(--duration-fast);
+  transition: background-color var(--duration-fast), color var(--duration-fast);
 }
 
 .zoom-btn:hover {
   background-color: var(--color-surface-hover);
-  color: var(--color-text-primary);
+  color: var(--color-accent);
 }
 
 .zoom-value,
 .zoom-label {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--color-text-primary);
   min-width: 38px;
   text-align: center;
@@ -1587,8 +1585,8 @@
 /* Floating Minimal Legend */
 .floating-legend {
   position: absolute;
-  bottom: 20px;
-  left: 20px;
+  bottom: 16px;
+  left: 16px;
   z-index: 15;
   display: flex;
   align-items: center;
@@ -1598,13 +1596,13 @@
 .legend-pills-row {
   display: inline-flex;
   align-items: center;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   gap: 12px;
   background-color: var(--color-panel);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
+  box-shadow: none;
   font-size: 11px;
   color: var(--color-text-secondary);
 }
@@ -1619,11 +1617,11 @@
 .legend-swatch {
   width: 10px;
   height: 10px;
-  border-radius: 2px;
+  border-radius: 0px;
 }
 
 .legend-swatch.normal {
-  background-color: var(--color-text-inverse);
+  background-color: var(--graph-node-fill);
   border: 1px solid var(--graph-node-border);
 }
 
@@ -1633,7 +1631,7 @@
 }
 
 .legend-swatch.cross-pkg {
-  background-color: var(--color-text-inverse);
+  background-color: var(--graph-node-fill);
   border: 1.5px dashed var(--color-accent);
 }
 
@@ -1654,10 +1652,10 @@
   justify-content: space-between;
   height: 28px;
   padding: 0 14px;
-  background-color: var(--color-panel);
+  background-color: var(--color-app);
   border-top: 1px solid var(--color-border);
   font-size: 11px;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   user-select: none;
   z-index: 10;
 }
@@ -1669,27 +1667,27 @@
 }
 
 .footer-sep {
-  color: var(--color-border);
+  color: var(--color-border-strong);
 }
 
 .footer-right {
   display: flex;
   align-items: center;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: 10px;
 }
 
 .floating-stats-pill {
-  padding: 4px 10px;
-  height: 32px;
+  padding: 0 10px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-md);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
+  box-shadow: none;
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
 }
 
 /* Empty Canvas & Loading Overlay */
@@ -1702,10 +1700,10 @@
   max-width: 420px;
   padding: 32px 24px;
   z-index: 2;
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
+  box-shadow: none;
 }
 
 .empty-compass-icon {
@@ -1714,17 +1712,18 @@
 }
 
 .empty-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
   margin-bottom: 8px;
 }
 
 .empty-description {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.5;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  line-height: 1.55;
 }
 
 .atlas-loading-overlay {
@@ -1733,7 +1732,7 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background-color: rgba(255, 255, 255, 0.7);
+  background-color: var(--color-overlay);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
@@ -1745,9 +1744,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
   box-shadow: var(--shadow-lg);
   padding: 24px 32px;
   gap: 8px;
@@ -1756,7 +1755,7 @@
 .loading-pulse-spinner {
   width: 24px;
   height: 24px;
-  border: 2px solid var(--border-subtle);
+  border: 2px solid var(--color-border);
   border-top-color: var(--color-accent);
   border-radius: 50%;
   animation: spin 800ms linear infinite;

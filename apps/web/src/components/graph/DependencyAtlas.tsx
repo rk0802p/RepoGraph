@@ -12,7 +12,7 @@ import {
   FileImage,
 } from "lucide-react";
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
-import { getGraphStyles, type GraphTheme } from "./graphStyles";
+import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
   animateFitWithSafeZoom,
@@ -420,7 +420,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   function handleExportPng() {
     const cy = cyRef.current;
     if (!cy || cy.destroyed() || cy.nodes().length === 0) return;
-    const bg = theme === "dark" ? "#10141D" : "#FAFBFC";
+    const bg = GRAPH_PALETTES[theme].canvasBg;
     const blob = cy.png({
       output: "blob",
       full: true,

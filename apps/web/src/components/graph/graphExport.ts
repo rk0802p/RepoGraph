@@ -21,7 +21,7 @@ function truncateLabel(label: string, maxChars = 18): string {
  */
 export function exportGraphToSvg(cy: Core, theme: GraphTheme = "light"): string {
   const palette = GRAPH_PALETTES[theme];
-  const bg = theme === "dark" ? "#10141D" : "#FAFBFC";
+  const bg = palette.canvasBg;
 
   const nodes = cy.nodes();
   const edges = cy.edges();
@@ -164,7 +164,7 @@ export function exportGraphToSvg(cy: Core, theme: GraphTheme = "light"): string 
 
     nodeElements.push(
       `  <g opacity="${opacity}">` +
-        `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="7" ry="7" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" />` +
+        `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="0" ry="0" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" />` +
         `<text x="${pos.x.toFixed(1)}" y="${(pos.y + 4).toFixed(1)}" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="${textColor}">${escapeXml(label)}</text>` +
         `</g>`
     );

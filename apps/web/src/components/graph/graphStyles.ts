@@ -3,6 +3,7 @@ import type { StylesheetStyle } from "cytoscape";
 export type GraphTheme = "light" | "dark";
 
 interface GraphPalette {
+  canvasBg: string;
   nodeFill: string;
   nodeBorder: string;
   nodeText: string;
@@ -32,64 +33,66 @@ interface GraphPalette {
 
 export const GRAPH_PALETTES: Record<GraphTheme, GraphPalette> = {
   light: {
+    canvasBg: "#F7F6F5",
     nodeFill: "#FFFFFF",
-    nodeBorder: "#D9DEE7",
-    nodeText: "#20242D",
-    nodeHoverFill: "#F1F3F6",
-    nodeHoverBorder: "#D7DCE5",
-    selectedFill: "#EEF1FF",
-    selectedBorder: "#526BE8",
-    selectedText: "#526BE8",
-    neighborOutFill: "#F8F9FE",
-    neighborOutBorder: "#526BE8",
-    neighborInFill: "#EAF6F1",
-    neighborInBorder: "#269B79",
-    impactChangedFill: "#FFF5E8",
-    impactChangedBorder: "#E87942",
-    impactDirectFill: "#EAF6F1",
-    impactDirectBorder: "#269B79",
-    impactTransitiveFill: "#FFF5E8",
-    impactTransitiveBorder: "#D99037",
-    edgeDefault: "#BFC7D4",
-    edgeCrossPkg: "#526BE8",
-    edgeOutgoing: "#526BE8",
-    edgeIncoming: "#269B79",
-    edgeImpact: "#E87942",
-    modeHighlightFill: "#F2EEFC",
-    modeHighlightBorder: "#8973D5",
+    nodeBorder: "#D2D0CC",
+    nodeText: "#191919",
+    nodeHoverFill: "#ECEBE9",
+    nodeHoverBorder: "#A3A09A",
+    selectedFill: "#F2F0FF",
+    selectedBorder: "#2200FF",
+    selectedText: "#2200FF",
+    neighborOutFill: "#F7F6FF",
+    neighborOutBorder: "#2200FF",
+    neighborInFill: "#EDF7F3",
+    neighborInBorder: "#1A7F5A",
+    impactChangedFill: "#FDF1EC",
+    impactChangedBorder: "#D9531E",
+    impactDirectFill: "#EDF7F3",
+    impactDirectBorder: "#1A7F5A",
+    impactTransitiveFill: "#FDF5EA",
+    impactTransitiveBorder: "#B4690E",
+    edgeDefault: "#B5B3AE",
+    edgeCrossPkg: "#2200FF",
+    edgeOutgoing: "#2200FF",
+    edgeIncoming: "#1A7F5A",
+    edgeImpact: "#D9531E",
+    modeHighlightFill: "#F3F0FF",
+    modeHighlightBorder: "#6D4AFF",
   },
   dark: {
-    nodeFill: "#1A1F2B",
-    nodeBorder: "#323B4F",
-    nodeText: "#EDF1F7",
-    nodeHoverFill: "#212736",
-    nodeHoverBorder: "#45516B",
-    selectedFill: "#242D47",
-    selectedBorder: "#6C83F7",
-    selectedText: "#A3B4FC",
-    neighborOutFill: "#1D2436",
-    neighborOutBorder: "#6C83F7",
-    neighborInFill: "#152B25",
+    canvasBg: "#111110",
+    nodeFill: "#191917",
+    nodeBorder: "#30302C",
+    nodeText: "#F7F6F5",
+    nodeHoverFill: "#222220",
+    nodeHoverBorder: "#52514B",
+    selectedFill: "#1D1F2E",
+    selectedBorder: "#6E7BFF",
+    selectedText: "#9BA5FF",
+    neighborOutFill: "#181A26",
+    neighborOutBorder: "#6E7BFF",
+    neighborInFill: "#132821",
     neighborInBorder: "#34B891",
-    impactChangedFill: "#2E1E17",
-    impactChangedBorder: "#F08A55",
-    impactDirectFill: "#152B25",
+    impactChangedFill: "#2D1B14",
+    impactChangedBorder: "#F0784A",
+    impactDirectFill: "#132821",
     impactDirectBorder: "#34B891",
-    impactTransitiveFill: "#2D2418",
+    impactTransitiveFill: "#282115",
     impactTransitiveBorder: "#E8A64E",
-    edgeDefault: "#4A556E",
-    edgeCrossPkg: "#6C83F7",
-    edgeOutgoing: "#6C83F7",
+    edgeDefault: "#4B4A45",
+    edgeCrossPkg: "#6E7BFF",
+    edgeOutgoing: "#6E7BFF",
     edgeIncoming: "#34B891",
-    edgeImpact: "#F08A55",
-    modeHighlightFill: "#252038",
+    edgeImpact: "#F0784A",
+    modeHighlightFill: "#221E33",
     modeHighlightBorder: "#A490EA",
   },
 };
 
 /**
- * RepoGraph 2.0 — Cytoscape Graph Stylesheet Specification
- * Direction: Linear × Vercel × Raycast (Soft Precision)
+ * RepoGraph — Cytoscape Graph Stylesheet Specification
+ * Direction: Cognition Editorial (Sharp 0px geometry, warm stone + electric cobalt)
  */
 export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
   const p = GRAPH_PALETTES[theme];
@@ -99,7 +102,7 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
     {
       selector: "node",
       style: {
-        shape: "round-rectangle",
+        shape: "rectangle",
         label: "data(label)",
         color: p.nodeText,
         "font-size": "11px",
