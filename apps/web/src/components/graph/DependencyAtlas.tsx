@@ -430,7 +430,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleExportPng() {
     const cy = cyRef.current;
-    if (!cy || cy.destroyed()) return;
+    if (!cy || cy.destroyed() || cy.nodes().length === 0) return;
     const bg = theme === "dark" ? "#10141D" : "#FAFBFC";
     const blob = cy.png({
       output: "blob",

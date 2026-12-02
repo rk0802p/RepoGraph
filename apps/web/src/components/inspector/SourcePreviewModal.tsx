@@ -63,7 +63,7 @@ export const SourcePreviewModal: React.FC<SourcePreviewModalProps> = ({
 
   function handleCopy() {
     if (data?.content) {
-      navigator.clipboard.writeText(data.content);
+      navigator.clipboard.writeText(data.content).catch(() => {});
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }

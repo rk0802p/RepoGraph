@@ -29,6 +29,7 @@ export function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [availableRepos, setAvailableRepos] = useState<RepositoryItem[]>([]);
   const [repositoryPath, setRepositoryPath] = useState("RepoGraph");
+  const [activeRepoId, setActiveRepoId] = useState("RepoGraph");
   const [analysis, setAnalysis] = useState<RepositoryAnalysis | null>(null);
   const [selectedFile, setSelectedFile] = useState<AnalyzedFile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -199,6 +200,7 @@ export function App() {
   // Handle repository selection
   function handleSelectRepo(repoName: string) {
     setRepositoryPath(repoName);
+    setActiveRepoId(repoName);
     performAnalysis(repoName);
   }
 
@@ -212,7 +214,8 @@ export function App() {
     try {
       const result = await cloneAndAnalyzeRepository(url);
       setAnalysis(result);
-      setRepositoryPath(result.repositoryId || result.repository);
+      setRepositoryPath(result.repository);
+      setActiveRepoId(result.repositoryId || result.repository);
       listRepositories()
         .then((res) => {
           if (res.repositories.length > 0) {
@@ -353,10 +356,10 @@ export function App() {
     const match = availableRepos.find(
       (r) =>
         r.name === (analysis?.repository ?? repositoryPath) ||
-        r.id === (analysis?.repositoryId ?? repositoryPath)
+        r.id === (analysis?.repositoryId ?? activeRepoId)
     );
     return match?.defaultBranch || "main";
-  }, [availableRepos, analysis, repositoryPath]);
+  }, [availableRepos, analysis, repositoryPath, activeRepoId]);
 
   return (
     <main className="atlas-app-shell">
@@ -378,7 +381,7 @@ export function App() {
         onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
         isInspectorOpen={isInspectorOpen}
         onToggleInspector={() => setIsInspectorOpen((v) => !v)}
-        onRescan={() => performAnalysis(repositoryPath)}
+        onRescan={() => performAnalysis(activeRepoId)}
         onCloneGitHubRepo={handleCloneGitHubRepo}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
@@ -489,7 +492,7 @@ export function App() {
         }}
         onRescan={() => {
           setIsPaletteOpen(false);
-          performAnalysis(repositoryPath);
+          performAnalysis(activeRepoId);
         }}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}

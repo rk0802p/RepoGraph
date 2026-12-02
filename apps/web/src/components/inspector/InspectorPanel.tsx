@@ -170,7 +170,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   function handleCopyPath() {
     if (selectedFile) {
-      navigator.clipboard.writeText(selectedFile.path);
+      navigator.clipboard.writeText(selectedFile.path).catch(() => {});
       setCopiedPath(true);
       setTimeout(() => setCopiedPath(false), 2000);
     }
