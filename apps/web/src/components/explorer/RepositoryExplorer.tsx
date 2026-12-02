@@ -336,8 +336,9 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
           {/* Module Packages Group */}
           <div className="insights-card">
             <div className="insights-header">
-              <Package size={14} className="insights-icon" />
-              <span className="insights-title">MODULES & PACKAGES</span>
+              <span className="section-index font-mono">01</span>
+              <Package size={13} className="insights-icon" />
+              <span className="insights-title">MODULES &amp; PACKAGES</span>
               <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
                 {modulePackages.length}
               </span>
@@ -355,7 +356,8 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
           {/* High Coupling Hubs */}
           <div className="insights-card">
             <div className="insights-header">
-              <Network size={14} className="insights-icon accent-orange" />
+              <span className="section-index font-mono">02</span>
+              <Network size={13} className="insights-icon accent-orange" />
               <span className="insights-title">HIGH COUPLING HUBS</span>
               <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
                 {highCouplingFiles.length}
@@ -385,7 +387,8 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
           {/* Orphan Files */}
           <div className="insights-card">
             <div className="insights-header">
-              <Unplug size={14} className="insights-icon" />
+              <span className="section-index font-mono">03</span>
+              <Unplug size={13} className="insights-icon" />
               <span className="insights-title">ORPHAN FILES</span>
               <span className="badge-muted font-mono" style={{ marginLeft: "auto" }}>
                 {orphanFiles.length}
