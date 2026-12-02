@@ -261,3 +261,18 @@
   - `qa-artifacts/checkpoint_06_palette_filtered.png` (215,077 bytes)
   - `qa-artifacts/checkpoint_06_responsive_1024.png` (145,066 bytes)
 - **Gate Status**: **ALL 6 PHASES COMPLETE — PRODUCTION-READY SOFT PRECISION RELEASE**
+
+
+---
+
+## Cognition Editorial Restyle (2026-12-03)
+
+### Summary
+Re-skinned `apps/web` to match the measured visual language of `https://cognition.com/` across all 8 phases without altering any application behavior, API calls, or backend code.
+
+### Key Changes
+- **Tokens & Typography (`src/styles/tokens.css`, `index.html`, `src/index.css`, `public/favicon.svg`)**: Warm stone `#F7F6F5` light / `#111110` dark surfaces, `#2200FF` / `#6E7BFF` electric cobalt accent, `#D9531E` / `#F0784A` semantic impact, sharp `0px` radii, hairline borders, `Geist` + `Geist Mono` + `Newsreader` fonts, and `prefers-reduced-motion` support.
+- **Shell & TopBar (`TopBar.tsx`, `App.css`)**: Flat editorial header with sharp `0px` controls, ink/outline button primitives, and a `<=768px` Cognition-style `Menu` / `Close` full-screen overlay.
+- **Explorer (`RepositoryExplorer.tsx`, `App.css`)**: Hairline underline tabs, `0px` filter chips, and numbered `01`–`03` Insights sections.
+- **Graph & Export (`graphStyles.ts`, `graphExport.ts`, `DependencyAtlas.tsx`, `tests/phase5.test.ts`)**: Single-source `GRAPH_PALETTES[theme].canvasBg`, sharp `rectangle` Cytoscape nodes (`rx="0"` in SVG export), updated `tests/phase5.test.ts` canvas hex assertions (`#F7F6F5` / `#111110`).
+- **Inspector, Drawer, Modals & Palette (`InspectorPanel.tsx`, `AnalysisDrawer.tsx`, `AboutModal.tsx`, `App.css`)**: Ruled stat blocks, numbered `01`/`02` sections, `YYYY.MM.DD` saved-report dates, ranked `01`..`N` Central Hubs leaderboard table, tokenized language distribution colors, and `0px` Command Palette.
