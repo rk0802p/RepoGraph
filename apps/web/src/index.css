@@ -26,6 +26,11 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+::selection {
+  background-color: var(--color-selection-bg);
+  color: var(--color-selection-text);
+}
+
 #root {
   height: 100%;
   width: 100%;
@@ -35,7 +40,7 @@ body {
 }
 
 /* ==========================================================================
-   CUSTOM PRECISION SCROLLBARS
+   CUSTOM HAIRLINE SCROLLBARS
    ========================================================================== */
 
 ::-webkit-scrollbar {
@@ -48,12 +53,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-  border-radius: var(--radius-pill);
+  background: var(--color-border-strong);
+  border-radius: 0px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-border-strong);
+  background: var(--color-text-muted);
 }
 
 /* ==========================================================================
@@ -69,15 +74,30 @@ body {
   font-family: var(--font-mono);
 }
 
+.font-serif {
+  font-family: var(--font-serif);
+}
+
 /* ==========================================================================
    COMMON INTERACTIVE ELEMENTS
    ========================================================================== */
+
+a {
+  color: inherit;
+  text-decoration: none;
+  transition: color var(--transition-fast);
+}
+
+a:hover {
+  color: var(--color-accent);
+}
 
 button {
   font-family: var(--font-ui);
   cursor: pointer;
   border: none;
   background: none;
+  color: inherit;
 }
 
 input, select, textarea {

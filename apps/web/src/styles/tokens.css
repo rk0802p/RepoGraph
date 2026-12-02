@@ -1,94 +1,112 @@
-/* RepoGraph 2.0 — Soft Precision Design Tokens
- * Direction: Linear × Vercel × Raycast
- * Authority: docs/frontend-redesign/DESIGN_SPEC.md
+/* RepoGraph — Cognition-Inspired Editorial Design Tokens
+ * Direction: Editorial, hairline-divided, sharp geometry, warm stone + electric cobalt
+ * Authority: docs/frontend-redesign/COGNITION_DESIGN_BRIEF.md
  */
 
 :root {
   /* ========================================================================
      1. APPLICATION SURFACES
      ======================================================================== */
-  --color-app: #F6F7F9;
+  --color-app: #F7F6F5;
   --color-panel: #FFFFFF;
-  --color-panel-secondary: #FAFBFC;
-  --color-surface-hover: #F1F3F6;
-  --color-surface-active: #E9EDF5;
-  --color-surface-sunken: #F0F2F5;
-  --color-overlay: rgba(32, 36, 45, 0.4);
+  --color-panel-secondary: #F2F1EF;
+  --color-surface-hover: #ECEBE9;
+  --color-surface-active: #E5E3E0;
+  --color-surface-sunken: #EFEFED;
+  --color-overlay: rgba(25, 25, 25, 0.45);
 
   /* ========================================================================
-     2. BORDERS & OUTLINES
+     2. BORDERS & HAIRLINES
      ======================================================================== */
-  --color-border: #E6E9EF;
-  --color-border-subtle: #E6E9EF;
-  --color-border-strong: #D7DCE5;
-  --color-border-focus: #526BE8;
+  --color-border: rgba(0, 0, 0, 0.08);
+  --color-border-subtle: rgba(0, 0, 0, 0.05);
+  --color-border-strong: rgba(0, 0, 0, 0.22);
+  --color-border-focus: #2200FF;
 
   /* ========================================================================
      3. TYPOGRAPHY & TEXT
      ======================================================================== */
-  --color-text-primary: #20242D;
-  --color-text-secondary: #626B7B;
-  --color-text-muted: #929AA8;
-  --color-text-disabled: #B5BBC5;
-  --color-text-inverse: #FFFFFF;
+  --color-text-primary: #000000;
+  --color-text-ink: #191919;
+  --color-text-secondary: rgba(25, 25, 25, 0.58);
+  --color-text-muted: rgba(25, 25, 25, 0.46);
+  --color-text-disabled: rgba(25, 25, 25, 0.28);
+  --color-text-inverse: #F7F6F5;
 
   /* ========================================================================
-     4. PRIMARY ACCENT: RESTRAINED BLUE
+     4. PRIMARY ACCENT: ELECTRIC COBALT (#20F) & INK BUTTONS
      ======================================================================== */
-  --color-accent: #526BE8;
-  --color-accent-hover: #4059D3;
-  --color-accent-active: #324AC0;
-  --color-accent-soft: #EEF1FF;
-  --color-accent-border: #D9E0FF;
+  --color-accent: #2200FF;
+  --color-accent-hover: #1B00CC;
+  --color-accent-active: #140099;
+  --color-accent-soft: rgba(34, 0, 255, 0.06);
+  --color-accent-border: rgba(34, 0, 255, 0.24);
+
+  --color-button-bg: #191919;
+  --color-button-text: #F7F6F5;
+  --color-selection-bg: #2200FF;
+  --color-selection-text: #F7F6F5;
 
   /* ========================================================================
      5. SEMANTIC & IMPACT ACCENTS
      ======================================================================== */
-  --color-success: #269B79;
-  --color-success-hover: #1F8366;
-  --color-success-soft: #EAF6F1;
-  --color-success-border: #B7E4D3;
+  --color-success: #1A7F5A;
+  --color-success-hover: #146648;
+  --color-success-soft: rgba(26, 127, 90, 0.08);
+  --color-success-border: rgba(26, 127, 90, 0.26);
 
-  --color-warning: #D99037;
-  --color-warning-soft: #FFF5E8;
-  --color-warning-border: #F8D8B0;
+  --color-warning: #B4690E;
+  --color-warning-soft: rgba(180, 105, 14, 0.08);
+  --color-warning-border: rgba(180, 105, 14, 0.26);
 
-  --color-danger: #D65F66;
-  --color-danger-soft: #FFF0F0;
-  --color-danger-border: #F7BFC2;
+  --color-danger: #C93B3B;
+  --color-danger-soft: rgba(201, 59, 59, 0.08);
+  --color-danger-border: rgba(201, 59, 59, 0.26);
 
-  --color-purple: #8973D5;
-  --color-purple-soft: #F2EEFC;
-  --color-purple-border: #D9CEF7;
+  --color-purple: #6D4AFF;
+  --color-purple-soft: rgba(109, 74, 255, 0.08);
+  --color-purple-border: rgba(109, 74, 255, 0.26);
 
-  /* Burnt orange strictly reserved as semantic impact accent */
-  --color-impact: #E87942;
-  --color-impact-hover: #D46934;
-  --color-impact-soft: #FFF5E8;
-  --color-impact-border: #F8CBBA;
+  /* Editorial vermilion strictly reserved as semantic impact accent */
+  --color-impact: #D9531E;
+  --color-impact-hover: #B84214;
+  --color-impact-soft: rgba(217, 83, 30, 0.08);
+  --color-impact-border: rgba(217, 83, 30, 0.28);
 
   /* ========================================================================
      6. GRAPH SEMANTIC COLORS
      ======================================================================== */
   --graph-node-fill: #FFFFFF;
-  --graph-node-border: #D9DEE7;
-  --graph-node-text: #20242D;
-  --graph-node-sub: #626B7B;
-  --graph-edge: #BFC7D4;
-  --graph-edge-muted: #DCE1E9;
-  --graph-selected: #526BE8;
-  --graph-root-change: #E87942;
-  --graph-root-change-soft: #FFF5E8;
-  --graph-dependent: #269B79;
-  --graph-dependent-soft: #EAF6F1;
-  --graph-canvas-bg: #FAFBFC;
-  --graph-dot-color: #EDF0F4;
+  --graph-node-border: #D2D0CC;
+  --graph-node-text: #191919;
+  --graph-node-sub: #6F6E6B;
+  --graph-edge: #B5B3AE;
+  --graph-edge-muted: #DCDAD6;
+  --graph-selected: #2200FF;
+  --graph-root-change: #D9531E;
+  --graph-root-change-soft: #FDF1EC;
+  --graph-dependent: #1A7F5A;
+  --graph-dependent-soft: #EDF7F3;
+  --graph-canvas-bg: #F7F6F5;
+  --graph-dot-color: #E3E1DD;
 
   /* ========================================================================
-     7. TYPOGRAPHY FAMILIES
+     7. TYPOGRAPHY FAMILIES & SCALE
      ======================================================================== */
   --font-ui: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: "Geist Mono", "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --font-display: var(--font-ui);
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --tracking-tight: -0.02em;
+  --tracking-snug: -0.01em;
 
   /* ========================================================================
      8. SPACING SCALE
@@ -102,52 +120,53 @@
   --space-8: 32px;
 
   /* ========================================================================
-     9. RADII
+     9. RADII (SHARP EDITORIAL GEOMETRY)
      ======================================================================== */
-  --radius-xs: 3px;
-  --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
+  --radius-none: 0px;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
   --radius-pill: 9999px;
 
   /* ========================================================================
-     10. ELEVATIONS & SHADOWS
+     10. ELEVATIONS & SHADOWS (FLAT HAIRLINE-FIRST)
      ======================================================================== */
-  --shadow-xs: 0 1px 2px rgba(28, 39, 60, 0.04);
-  --shadow-sm: 0 1px 3px rgba(28, 39, 60, 0.06), 0 1px 2px rgba(28, 39, 60, 0.03);
-  --shadow-md: 0 4px 6px -1px rgba(28, 39, 60, 0.06), 0 2px 4px -2px rgba(28, 39, 60, 0.03);
-  --shadow-lg: 0 10px 15px -3px rgba(28, 39, 60, 0.08), 0 4px 6px -4px rgba(28, 39, 60, 0.03);
-  --shadow-popover: 0 4px 16px rgba(28, 39, 60, 0.08), 0 1px 3px rgba(28, 39, 60, 0.05);
-  --shadow-drawer: 0 -4px 18px rgba(28, 39, 60, 0.06);
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.08);
+  --shadow-drawer: 0 -2px 12px rgba(0, 0, 0, 0.04);
 
   /* ========================================================================
      11. MOTION & TRANSITIONS
      ======================================================================== */
-  --duration-fast: 120ms;
-  --duration-normal: 180ms;
-  --duration-slow: 240ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-linear: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 250ms;
+  --duration-slow: 350ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-linear: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
 
   /* ========================================================================
      12. WORKSPACE DIMENSIONS
      ======================================================================== */
-  --topbar-height: 56px;
+  --topbar-height: 50px;
   --sidebar-width: 264px;
   --sidebar-min-width: 220px;
   --sidebar-max-width: 360px;
   --inspector-width: 328px;
   --inspector-min-width: 280px;
   --inspector-max-width: 420px;
-  --drawer-collapsed-height: 40px;
+  --drawer-collapsed-height: 38px;
   --drawer-expanded-height: clamp(240px, 35vh, 420px);
 
   /* ========================================================================
      13. BACKWARDS-COMPATIBILITY ALIASES
      ======================================================================== */
   --font-sans: var(--font-ui);
-  --font-serif: var(--font-ui);
   --bg-app: var(--color-app);
   --bg-panel: var(--color-panel);
   --bg-subtle: var(--color-panel-secondary);
@@ -169,8 +188,6 @@
   --color-impact-subtle: var(--color-impact-soft);
   --color-canvas: var(--color-app);
   --color-surface: var(--color-panel);
-  --color-surface-hover: var(--color-surface-hover);
-  --color-surface-sunken: var(--color-surface-sunken);
   --color-surface-elevated: var(--color-panel);
   --color-ink: var(--color-text-primary);
   --color-ink-muted: var(--color-text-secondary);
@@ -184,37 +201,44 @@
   --shadow-palette: var(--shadow-popover);
   --transition-fast: var(--duration-fast) var(--ease-standard);
   --transition-normal: var(--duration-normal) var(--ease-standard);
-  --transition-smooth: var(--duration-slow) var(--ease-standard);
+  --transition-smooth: var(--duration-slow) var(--ease-out-expo);
 }
 
 /* ==========================================================================
    DARK THEME TOKENS ([data-theme="dark"])
+   Faithful warm-obsidian editorial counterpart to cognition.com
    ========================================================================== */
 [data-theme="dark"] {
-  --color-app: #0E1117;
-  --color-panel: #151923;
-  --color-panel-secondary: #1A1F2B;
-  --color-surface-hover: #212736;
-  --color-surface-active: #283044;
-  --color-surface-sunken: #0B0E14;
-  --color-overlay: rgba(5, 8, 14, 0.7);
+  --color-app: #111110;
+  --color-panel: #161615;
+  --color-panel-secondary: #1B1B1A;
+  --color-surface-hover: #222220;
+  --color-surface-active: #2A2A27;
+  --color-surface-sunken: #0C0C0B;
+  --color-overlay: rgba(0, 0, 0, 0.72);
 
-  --color-border: #262D3D;
-  --color-border-subtle: #1F2533;
-  --color-border-strong: #343E54;
-  --color-border-focus: #6C83F7;
+  --color-border: rgba(255, 255, 255, 0.09);
+  --color-border-subtle: rgba(255, 255, 255, 0.05);
+  --color-border-strong: rgba(255, 255, 255, 0.22);
+  --color-border-focus: #6E7BFF;
 
-  --color-text-primary: #EDF1F7;
-  --color-text-secondary: #A6B0C3;
-  --color-text-muted: #768197;
-  --color-text-disabled: #4E576B;
-  --color-text-inverse: #FFFFFF;
+  --color-text-primary: #F7F6F5;
+  --color-text-ink: #F7F6F5;
+  --color-text-secondary: rgba(247, 246, 245, 0.62);
+  --color-text-muted: rgba(247, 246, 245, 0.45);
+  --color-text-disabled: rgba(247, 246, 245, 0.28);
+  --color-text-inverse: #111110;
 
-  --color-accent: #6C83F7;
-  --color-accent-hover: #7F94FA;
-  --color-accent-active: #5A71E8;
-  --color-accent-soft: rgba(108, 131, 247, 0.14);
-  --color-accent-border: rgba(108, 131, 247, 0.34);
+  --color-accent: #6E7BFF;
+  --color-accent-hover: #8590FF;
+  --color-accent-active: #5665F5;
+  --color-accent-soft: rgba(110, 123, 255, 0.14);
+  --color-accent-border: rgba(110, 123, 255, 0.34);
+
+  --color-button-bg: #F7F6F5;
+  --color-button-text: #111110;
+  --color-selection-bg: #6E7BFF;
+  --color-selection-text: #111110;
 
   --color-success: #34B891;
   --color-success-hover: #2AA37F;
@@ -233,29 +257,29 @@
   --color-purple-soft: rgba(164, 144, 234, 0.14);
   --color-purple-border: rgba(164, 144, 234, 0.32);
 
-  --color-impact: #F08A55;
-  --color-impact-hover: #F59D6E;
-  --color-impact-soft: rgba(240, 138, 85, 0.15);
-  --color-impact-border: rgba(240, 138, 85, 0.35);
+  --color-impact: #F0784A;
+  --color-impact-hover: #F59069;
+  --color-impact-soft: rgba(240, 120, 74, 0.15);
+  --color-impact-border: rgba(240, 120, 74, 0.35);
 
-  --graph-node-fill: #1A1F2B;
-  --graph-node-border: #323B4F;
-  --graph-node-text: #EDF1F7;
-  --graph-node-sub: #A6B0C3;
-  --graph-edge: #4A556E;
-  --graph-edge-muted: #2C3446;
-  --graph-selected: #6C83F7;
-  --graph-root-change: #F08A55;
-  --graph-root-change-soft: #2E1E17;
+  --graph-node-fill: #191917;
+  --graph-node-border: #30302C;
+  --graph-node-text: #F7F6F5;
+  --graph-node-sub: #A3A29E;
+  --graph-edge: #4B4A45;
+  --graph-edge-muted: #2A2A27;
+  --graph-selected: #6E7BFF;
+  --graph-root-change: #F0784A;
+  --graph-root-change-soft: #2D1B14;
   --graph-dependent: #34B891;
-  --graph-dependent-soft: #152B25;
-  --graph-canvas-bg: #10141D;
-  --graph-dot-color: #1E2534;
+  --graph-dependent-soft: #132821;
+  --graph-canvas-bg: #111110;
+  --graph-dot-color: #20201E;
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
-  --shadow-md: 0 4px 8px -1px rgba(0, 0, 0, 0.42), 0 2px 4px -2px rgba(0, 0, 0, 0.26);
-  --shadow-lg: 0 10px 20px -3px rgba(0, 0, 0, 0.5), 0 4px 8px -4px rgba(0, 0, 0, 0.3);
-  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.35);
-  --shadow-drawer: 0 -6px 22px rgba(0, 0, 0, 0.45);
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-drawer: 0 -4px 18px rgba(0, 0, 0, 0.4);
 }
