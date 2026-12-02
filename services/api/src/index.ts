@@ -18,23 +18,27 @@ if (validation.warnings.length > 0) {
 
 const app = createApp();
 
-const server = app.listen(config.port, () => {
-  console.log(`\n======================================================`);
-  console.log(`🚀 RepoGraph API running on http://localhost:${config.port}`);
-  console.log(`📍 Environment: ${config.nodeEnv}`);
-  console.log(`📁 Workspace: ${config.repositoryWorkspace}`);
-  console.log(`📡 Health Check: http://localhost:${config.port}/api/health`);
-  console.log(`======================================================\n`);
-});
-
-// Graceful shutdown
-function shutdown(signal: string) {
-  console.log(`\nReceived ${signal}. Gracefully shutting down...`);
-  server.close(() => {
-    console.log('RepoGraph API server closed.');
-    process.exit(0);
+if (!config.isServerless) {
+  const server = app.listen(config.port, () => {
+    console.log(`\n======================================================`);
+    console.log(`🚀 RepoGraph API running on http://localhost:${config.port}`);
+    console.log(`📍 Environment: ${config.nodeEnv}`);
+    console.log(`📁 Workspace: ${config.repositoryWorkspace}`);
+    console.log(`📡 Health Check: http://localhost:${config.port}/api/health`);
+    console.log(`======================================================\n`);
   });
+
+  // Graceful shutdown
+  function shutdown(signal: string) {
+    console.log(`\nReceived ${signal}. Gracefully shutting down...`);
+    server.close(() => {
+      console.log('RepoGraph API server closed.');
+      process.exit(0);
+    });
+  }
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+export default app;
