@@ -1,28 +1,16 @@
 import { Router, Request, Response } from 'express';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import type { SearchResponse, SearchResultItem, SearchMode, SymbolKind } from '@repograph/shared-types';
+import {
+  mapCodeSymbolKind,
+  type SearchResponse,
+  type SearchResultItem,
+  type SearchMode,
+} from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 
 export const searchRouter = Router();
-
-function mapSymbolKind(kind: string): SymbolKind {
-  switch (kind) {
-    case 'function':
-      return 'function';
-    case 'class':
-      return 'class';
-    case 'interface':
-      return 'interface';
-    case 'type':
-      return 'type_alias';
-    case 'variable':
-      return 'variable';
-    default:
-      return 'function';
-  }
-}
 
 // GET /api/repositories/:id/search?q=...&mode=...
 searchRouter.get('/:id/search', async (req: Request, res: Response) => {
@@ -82,7 +70,7 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
             fileId: file.path,
             filePath: file.path,
             symbolName: sym.name,
-            symbolKind: mapSymbolKind(sym.kind),
+            symbolKind: mapCodeSymbolKind(sym.kind),
             lineSpan: { start: sym.startLine, end: sym.endLine },
             snippet: snippet || `${sym.kind} ${sym.name}`,
             score: matchScore,

@@ -93,40 +93,65 @@ repositoriesRouter.get('/', async (_req: Request, res: Response) => {
 
 // POST /api/repositories
 repositoriesRouter.post('/', (req: Request, res: Response) => {
-  const { name, remoteUrl, provider = 'github', defaultBranch = 'main' } = req.body;
+  try {
+    const {
+      name,
+      remoteUrl,
+      provider = 'github',
+      defaultBranch = 'main',
+    } = (req.body ?? {}) as Record<string, unknown>;
 
-  if (!name || typeof name !== 'string') {
-    res.status(400).json({ error: 'Repository name is required' });
-    return;
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      res.status(400).json({ error: 'Repository name is required' });
+      return;
+    }
+
+    if (remoteUrl !== undefined && typeof remoteUrl !== 'string') {
+      res.status(400).json({ error: 'Invalid remoteUrl' });
+      return;
+    }
+
+    const validProviders = ['github', 'gitlab', 'bitbucket', 'local'] as const;
+    const normalizedProvider =
+      typeof provider === 'string' && (validProviders as readonly string[]).includes(provider)
+        ? (provider as Repository['provider'])
+        : 'github';
+
+    const normalizedBranch =
+      typeof defaultBranch === 'string' && defaultBranch.trim().length > 0
+        ? defaultBranch.trim()
+        : 'main';
+
+    const id = `repo-${Date.now()}`;
+    const newRepo: Repository = {
+      id,
+      name: name.trim(),
+      remoteUrl: typeof remoteUrl === 'string' ? remoteUrl.trim() : undefined,
+      provider: normalizedProvider,
+      defaultBranch: normalizedBranch,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    registeredRepositories.set(id, newRepo);
+    registeredRevisions.set(id, [
+      {
+        id: `rev-${Date.now()}`,
+        repositoryId: id,
+        commitSha: 'HEAD',
+        branch: normalizedBranch,
+        status: 'ready',
+        progressPercent: 100,
+        totalFiles: 0,
+        totalSymbols: 0,
+        totalEdges: 0,
+      },
+    ]);
+
+    res.status(201).json(newRepo);
+  } catch (error) {
+    handleRepositoryError(error, res, 'Register repository');
   }
-
-  const id = `repo-${Date.now()}`;
-  const newRepo: Repository = {
-    id,
-    name,
-    remoteUrl,
-    provider,
-    defaultBranch,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-
-  registeredRepositories.set(id, newRepo);
-  registeredRevisions.set(id, [
-    {
-      id: `rev-${Date.now()}`,
-      repositoryId: id,
-      commitSha: 'HEAD',
-      branch: defaultBranch,
-      status: 'ready',
-      progressPercent: 100,
-      totalFiles: 0,
-      totalSymbols: 0,
-      totalEdges: 0,
-    },
-  ]);
-
-  res.status(201).json(newRepo);
 });
 
 // POST /api/repositories/scan (Disk Scanner)
@@ -301,13 +326,7 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
 
   // If not in registered map, try to resolve as a directory name
   if (!repo) {
-    const registered = registeredRepositories.get(repoId);
-    const lookupKey = registered
-      ? registered.provider === 'github'
-        ? registered.id
-        : registered.name
-      : repoId;
-    const resolved = await resolveRepository(lookupKey);
+    const resolved = await resolveRepository(repoId);
     if (!('error' in resolved)) {
       repo = {
         id: repoId,

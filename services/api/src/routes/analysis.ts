@@ -4,12 +4,12 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import {
   isTestFile,
+  mapCodeSymbolKind,
   type ImpactAnalysisReport,
   type AssistantQueryResponse,
   type ImpactFinding,
   type IndexedSymbol,
   type AssistantCitation,
-  type SymbolKind,
   type SavedImpactReport,
 } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
@@ -19,23 +19,6 @@ import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
 
 export const analysisRouter = Router();
-
-function mapSymbolKind(kind: string): SymbolKind {
-  switch (kind) {
-    case 'function':
-      return 'function';
-    case 'class':
-      return 'class';
-    case 'interface':
-      return 'interface';
-    case 'type':
-      return 'type_alias';
-    case 'variable':
-      return 'variable';
-    default:
-      return 'function';
-  }
-}
 
 // Extract changed file paths from standard Unified Git Diff output
 function extractChangedFilesFromDiff(diffText: string): string[] {
@@ -240,7 +223,7 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
       revisionId: 'HEAD',
       name: s.name,
       qualifiedName: `${primaryChangedFile}::${s.name}`,
-      kind: mapSymbolKind(s.kind),
+      kind: mapCodeSymbolKind(s.kind),
       span: { startLine: s.startLine, startColumn: 0, endLine: s.endLine, endColumn: 0 },
       isExported: true,
     }));
@@ -311,7 +294,8 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
  */
 analysisRouter.post('/:id/impact-reports', async (req: Request, res: Response) => {
   try {
-    const resolved = await resolveRepository(req.params.id);
+    const rawRepoId = req.params.id as string;
+    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;
@@ -350,7 +334,8 @@ analysisRouter.post('/:id/impact-reports', async (req: Request, res: Response) =
  */
 analysisRouter.get('/:id/impact-reports', async (req: Request, res: Response) => {
   try {
-    const resolved = await resolveRepository(req.params.id);
+    const rawRepoId = req.params.id as string;
+    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;

@@ -13,11 +13,12 @@
     "dev:api": "npm --workspace=api run dev",
     "dev:web": "npm --workspace=web run dev",
     "build": "npm --workspace=@repograph/shared-types run build && npm --workspace=api run build && npm --workspace=web run build",
+    "build:vercel": "npm --workspace=@repograph/shared-types run build && npm --workspace=web run build",
     "typecheck": "npm --workspace=@repograph/shared-types run build && npm --workspace=@repograph/shared-types run typecheck && npm --workspace=api run typecheck && npm --workspace=web run build",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "benchmark": "tsx scripts/benchmark.ts",
-    "clean": "node -e \"console.log('Clean complete')\""
+    "clean": "node -e \"const fs = require('node:fs'); for (const p of ['packages/shared-types/dist', 'services/api/dist', 'apps/web/dist', '.vercel']) fs.rmSync(p, { recursive: true, force: true });\""
   },
   "keywords": [
     "code-intelligence",

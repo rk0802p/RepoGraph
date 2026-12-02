@@ -396,6 +396,8 @@ export interface RepositoryAnalysis {
   files: AnalyzedFile[];
   graph: DependencyGraph;
   summary: AnalysisSummary;
+  truncated?: boolean;
+  limitations?: string[];
 }
 
 export interface ImpactedFile {
@@ -439,4 +441,21 @@ export function isTestFile(filePath: string): boolean {
     /\.(test|spec)\.[^.]+$/i.test(base) ||
     /(^|\/)(__tests__|tests?)(\/|$)/i.test(norm)
   );
+}
+
+export function mapCodeSymbolKind(kind: string): SymbolKind {
+  switch (kind) {
+    case 'function':
+      return 'function';
+    case 'class':
+      return 'class';
+    case 'interface':
+      return 'interface';
+    case 'type':
+      return 'type_alias';
+    case 'variable':
+      return 'variable';
+    default:
+      return 'function';
+  }
 }

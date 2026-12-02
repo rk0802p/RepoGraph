@@ -1,33 +1,16 @@
 import { Router, Request, Response } from 'express';
 import {
   isTestFile,
+  mapCodeSymbolKind,
   type GraphNeighborhood,
   type IndexedSymbol,
   type GraphEdge,
-  type SymbolKind,
 } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { buildDependencyGraph } from '../services/dependencyGraph.js';
 
 export const graphRouter = Router();
-
-function mapSymbolKind(kind: string): SymbolKind {
-  switch (kind) {
-    case 'function':
-      return 'function';
-    case 'class':
-      return 'class';
-    case 'interface':
-      return 'interface';
-    case 'type':
-      return 'type_alias';
-    case 'variable':
-      return 'variable';
-    default:
-      return 'function';
-  }
-}
 
 // GET /api/repositories/:id/graph
 graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
@@ -78,7 +61,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
           revisionId: 'HEAD',
           name: sym.name,
           qualifiedName: `${file.path}::${sym.name}`,
-          kind: mapSymbolKind(sym.kind),
+          kind: mapCodeSymbolKind(sym.kind),
           span: {
             startLine: sym.startLine,
             startColumn: 0,

@@ -1,15 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-
-// Helper functions mirroring frontend logic
-function isTestFile(filePath: string): boolean {
-  const norm = filePath.replace(/\\/g, "/").toLowerCase();
-  const base = norm.split("/").pop() ?? norm;
-  return (
-    /\.(test|spec)\.[^.]+$/i.test(base) ||
-    /(^|\/)(__tests__|tests?)(\/|$)/i.test(norm)
-  );
-}
+import { isTestFile } from "@repograph/shared-types";
 
 function getLanguageBadge(ext: string): { label: string; colorClass: string } {
   switch (ext.toLowerCase()) {
