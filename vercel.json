@@ -11,8 +11,12 @@
       "framework": "express",
       "entrypoint": "src/index.ts",
       "buildCommand": "npm --workspace=@repograph/shared-types run build",
-      "maxDuration": 60,
-      "includeFiles": "{apps/web/src/**,packages/shared-types/src/**,services/api/src/**,package.json,apps/web/package.json,packages/shared-types/package.json,services/api/package.json}"
+      "functions": {
+        "services/api/src/index.ts": {
+          "maxDuration": 60,
+          "includeFiles": "{apps/web/src/**,packages/shared-types/src/**,services/api/src/**,package.json,apps/web/package.json,packages/shared-types/package.json,services/api/package.json}"
+        }
+      }
     }
   },
   "rewrites": [
