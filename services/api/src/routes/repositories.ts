@@ -8,6 +8,7 @@ import { snapshotStore } from '../services/snapshotStore.js';
 import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoService.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
+import { config } from '../config/index.js';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -515,8 +516,13 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
       return;
     }
 
-    if (fileStats.size > 5 * 1024 * 1024) {
-      res.status(413).json({ error: 'File is too large to preview (>5MB).' });
+    const maxPreviewBytes = config.isServerless ? Math.floor(3.5 * 1024 * 1024) : 5 * 1024 * 1024;
+    if (fileStats.size > maxPreviewBytes) {
+      res.status(413).json({
+        error: config.isServerless
+          ? 'File is too large to preview in serverless mode (>3.5MB).'
+          : 'File is too large to preview (>5MB).',
+      });
       return;
     }
 

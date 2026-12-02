@@ -16,10 +16,12 @@ export interface AppLimits {
 export interface AppConfig {
   port: number;
   nodeEnv: SupportedEnvironment;
+  isServerless: boolean;
   corsOrigin: string;
   databaseUrl: string;
   redisUrl: string;
   repositoryWorkspace: string;
+  githubToken?: string;
   limits: AppLimits;
 }
 
@@ -113,20 +115,37 @@ export function parseAndValidateConfig(
   const maxRepoSizeMb = parseInteger(rawEnv.MAX_REPO_SIZE_MB, 250, 1, 10_000, 'MAX_REPO_SIZE_MB', errors);
   const parserTimeoutSec = parseInteger(rawEnv.PARSER_WORKER_TIMEOUT_SEC, 300, 5, 3600, 'PARSER_WORKER_TIMEOUT_SEC', errors);
 
+  const isServerless = Boolean(rawEnv.VERCEL || rawEnv.AWS_LAMBDA_FUNCTION_NAME);
+  const requireDatabase = rawEnv.REQUIRE_DATABASE === 'true';
+
   // 4. Validate CORS Origin
-  const corsOrigin = rawEnv.CORS_ORIGIN || '*';
-  if (nodeEnv === 'production') {
-    if (corsOrigin === '*') {
-      errors.push('CORS_ORIGIN cannot be set to wildcard "*" in production. Must specify authorized origins.');
-    }
+  const rawCorsOrigin = rawEnv.CORS_ORIGIN?.trim();
+  const vercelOrigin = rawEnv.VERCEL_URL?.trim()
+    ? `https://${rawEnv.VERCEL_URL.trim().replace(/^https?:\/\//, '')}`
+    : '';
+  const corsOrigin =
+    rawCorsOrigin && rawCorsOrigin.length > 0
+      ? rawCorsOrigin
+      : nodeEnv === 'production'
+        ? vercelOrigin
+        : '*';
+
+  if (nodeEnv === 'production' && corsOrigin === '*') {
+    errors.push(
+      'CORS_ORIGIN cannot be set to wildcard "*" in production. Must specify authorized origins or rely on same-origin.'
+    );
   }
 
   // 5. Validate Database URL
   let databaseUrl = rawEnv.DATABASE_URL;
   if (!databaseUrl || databaseUrl.trim() === '') {
     if (nodeEnv === 'production') {
-      errors.push('DATABASE_URL must be explicitly configured in production.');
       databaseUrl = '';
+      if (requireDatabase) {
+        errors.push('DATABASE_URL must be explicitly configured in production when REQUIRE_DATABASE=true.');
+      } else {
+        warnings.push('DATABASE_URL is not configured; running in stateless serverless/on-disk mode.');
+      }
     } else {
       databaseUrl = DEFAULT_DEV_DATABASE_URL;
       warnings.push('Using default local PostgreSQL credentials for development/testing.');
@@ -184,13 +203,17 @@ export function parseAndValidateConfig(
     }
   }
 
+  const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
+
   const parsedConfig: AppConfig = {
     port,
     nodeEnv,
+    isServerless,
     corsOrigin,
     databaseUrl,
     redisUrl,
     repositoryWorkspace,
+    ...(githubToken ? { githubToken } : {}),
     limits: {
       maxFiles,
       maxDepth,
@@ -236,9 +259,17 @@ export function validateConfig(
     if (cfg.corsOrigin === '*' && !errors.some((e) => e.includes('CORS_ORIGIN'))) {
       errors.push('CORS_ORIGIN cannot be set to wildcard "*" in production.');
     }
+    const requireDatabase = rawEnv.REQUIRE_DATABASE === 'true';
     if (
-      (!cfg.databaseUrl ||
-        cfg.databaseUrl.includes('repograph_secret') ||
+      requireDatabase &&
+      !cfg.databaseUrl &&
+      !errors.some((e) => e.includes('DATABASE_URL'))
+    ) {
+      errors.push('DATABASE_URL must be explicitly configured in production when REQUIRE_DATABASE=true.');
+    }
+    if (
+      cfg.databaseUrl &&
+      (cfg.databaseUrl.includes('repograph_secret') ||
         cfg.databaseUrl === DEFAULT_DEV_DATABASE_URL) &&
       !errors.some((e) => e.includes('DATABASE_URL'))
     ) {

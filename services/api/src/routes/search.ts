@@ -7,8 +7,8 @@ import {
   type SearchResultItem,
   type SearchMode,
 } from '@repograph/shared-types';
-import { resolveRepository } from '../services/workspaceResolver.js';
-import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
+import { isPathInside, resolveRepository } from '../services/workspaceResolver.js';
+import { getOrAnalyzeRepository, mapWithConcurrency } from '../services/repositoryAnalyzer.js';
 
 export const searchRouter = Router();
 
@@ -30,8 +30,12 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
     const results: SearchResultItem[] = [];
 
-    for (const file of analysis.files) {
-      const fullPath = path.join(resolved.rootDirectory, file.path);
+    await mapWithConcurrency(analysis.files, 16, async (file) => {
+      const fullPath = path.resolve(resolved.rootDirectory, file.path);
+      if (!isPathInside(resolved.rootDirectory, fullPath)) {
+        return;
+      }
+
       let fileContent = '';
       let lines: string[] = [];
 
@@ -40,7 +44,7 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
         lines = fileContent.split(/\r?\n/);
       } catch {
         // Skip unreadable files
-        continue;
+        return;
       }
 
       // Check extracted AST symbols
@@ -105,7 +109,7 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
             : `Text occurrence at line ${matchingLine}`,
         });
       }
-    }
+    });
 
     // Sort by relevance score descending
     results.sort((a, b) => b.score - a.score);

@@ -64,9 +64,25 @@ test('enforces explicit DATABASE_URL and rejects default password in production 
   assert.ok(result.errors.some((e) => e.includes('cannot use known local development credentials')));
 });
 
-test('requires explicit DATABASE_URL when omitted in production mode', () => {
+test('allows stateless production configuration without DATABASE_URL when REQUIRE_DATABASE is not true', () => {
+  const { config: parsedProd, result } = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    VERCEL: '1',
+    VERCEL_URL: 'repograph-demo.vercel.app',
+    GITHUB_TOKEN: 'ghp_test_token',
+  });
+  assert.equal(result.valid, true);
+  assert.equal(result.errors.length, 0);
+  assert.equal(parsedProd.isServerless, true);
+  assert.equal(parsedProd.corsOrigin, 'https://repograph-demo.vercel.app');
+  assert.equal(parsedProd.githubToken, 'ghp_test_token');
+  assert.ok(result.warnings.some((w) => w.includes('stateless')));
+});
+
+test('requires explicit DATABASE_URL when REQUIRE_DATABASE=true in production mode', () => {
   const { result } = parseAndValidateConfig({
     NODE_ENV: 'production',
+    REQUIRE_DATABASE: 'true',
     CORS_ORIGIN: 'https://app.repograph.io',
     DATABASE_URL: '',
   });
@@ -84,17 +100,17 @@ test('rejects wildcard CORS in production mode', () => {
   assert.ok(result.errors.some((e) => e.includes('CORS_ORIGIN cannot be set to wildcard')));
 });
 
-test('accepts valid production configuration with secure credentials and explicit origins', () => {
+test('accepts valid production configuration with secure credentials and comma-separated origins', () => {
   const { config: parsedProd, result } = parseAndValidateConfig({
     NODE_ENV: 'production',
-    CORS_ORIGIN: 'https://repograph.internal',
+    CORS_ORIGIN: 'https://repograph.internal, https://admin.repograph.internal',
     DATABASE_URL: 'postgresql://prod_user:strong_prod_pass@db.internal:5432/repograph_prod',
     REDIS_URL: 'redis://redis.internal:6379',
   });
   assert.equal(result.valid, true);
   assert.equal(result.errors.length, 0);
   assert.equal(parsedProd.nodeEnv, 'production');
-  assert.equal(parsedProd.corsOrigin, 'https://repograph.internal');
+  assert.equal(parsedProd.corsOrigin, 'https://repograph.internal, https://admin.repograph.internal');
 });
 
 test('rejects REPOSITORY_WORKSPACE set to filesystem root', () => {

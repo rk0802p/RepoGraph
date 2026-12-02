@@ -41,8 +41,9 @@ export interface AnalyzeOptions {
 }
 
 const READ_CONCURRENCY = 32;
+const SERVERLESS_MAX_FILES = 2000;
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
   fn: (item: T) => Promise<R>
@@ -68,7 +69,15 @@ export async function analyzeRepository(
   repositoryName: string,
   options: AnalyzeOptions = {}
 ): Promise<RepositoryAnalysis> {
-  const sourceFiles = await scanRepository(rootDirectory);
+  const scannedFiles = await scanRepository(rootDirectory);
+  const isServerless = Boolean(process.env.VERCEL);
+  const truncated = isServerless && scannedFiles.length > SERVERLESS_MAX_FILES;
+  const sourceFiles = truncated ? scannedFiles.slice(0, SERVERLESS_MAX_FILES) : scannedFiles;
+  const limitations = truncated
+    ? [
+        `Serverless file limit reached: analyzed ${SERVERLESS_MAX_FILES} of ${scannedFiles.length} discovered files.`,
+      ]
+    : [];
 
   const workspacePackages =
     options.workspacePackages ??
@@ -180,7 +189,7 @@ export async function analyzeRepository(
     indexedAt: new Date().toISOString(),
     workingTreeFingerprint: fingerprint.commitSha,
     summary,
-    limitations: [],
+    limitations,
     graph,
     files,
   });
@@ -192,6 +201,7 @@ export async function analyzeRepository(
     files,
     graph,
     summary,
+    ...(truncated ? { truncated: true, limitations } : {}),
   };
 }
 

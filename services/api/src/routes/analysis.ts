@@ -12,8 +12,8 @@ import {
   type AssistantCitation,
   type SavedImpactReport,
 } from '@repograph/shared-types';
-import { resolveRepository } from '../services/workspaceResolver.js';
-import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
+import { isPathInside, resolveRepository } from '../services/workspaceResolver.js';
+import { getOrAnalyzeRepository, mapWithConcurrency } from '../services/repositoryAnalyzer.js';
 import { buildDependencyGraph } from '../services/dependencyGraph.js';
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
@@ -85,8 +85,12 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
     const scoredCitations: ScoredCitation[] = [];
     const matchedSymbols: string[] = [];
 
-    for (const file of analysis.files) {
-      const fullPath = path.join(resolved.rootDirectory, file.path);
+    await mapWithConcurrency(analysis.files, 16, async (file) => {
+      const fullPath = path.resolve(resolved.rootDirectory, file.path);
+      if (!isPathInside(resolved.rootDirectory, fullPath)) {
+        return;
+      }
+
       let fileContent = '';
       let lines: string[] = [];
 
@@ -94,7 +98,7 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
         fileContent = await readFile(fullPath, 'utf8');
         lines = fileContent.split(/\r?\n/);
       } catch {
-        continue;
+        return;
       }
 
       // Check symbol declarations
@@ -141,7 +145,7 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
           },
         });
       }
-    }
+    });
 
     // Rank citations by relevance score descending
     scoredCitations.sort((a, b) => b.score - a.score);

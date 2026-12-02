@@ -5,11 +5,25 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { apiRouter } from './routes/index.js';
 
+function resolveCorsOrigin(corsOrigin: string): boolean | string | string[] {
+  if (!corsOrigin) {
+    return false;
+  }
+  if (corsOrigin === '*') {
+    return '*';
+  }
+  const origins = corsOrigin
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return origins.length <= 1 ? (origins[0] ?? false) : origins;
+}
+
 export function createApp(): Express {
   const app = express();
 
   // Basic Middleware
-  app.use(cors({ origin: config.corsOrigin }));
+  app.use(cors({ origin: resolveCorsOrigin(config.corsOrigin) }));
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(requestLogger);
