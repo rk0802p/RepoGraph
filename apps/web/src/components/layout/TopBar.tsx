@@ -11,6 +11,8 @@ import {
   RefreshCw,
   Sun,
   Moon,
+  Menu,
+  X,
 } from "lucide-react";
 import {
   validateGitHubUrlClient,
@@ -64,6 +66,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   loading = false,
 }) => {
   const [isRepoDropdownOpen, setIsRepoDropdownOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [customRepoInput, setCustomRepoInput] = useState("");
   const [githubUrlInput, setGithubUrlInput] = useState("");
   const [githubUrlError, setGithubUrlError] = useState<string | null>(null);
@@ -237,7 +240,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* CENTER: Raycast-Style Command Trigger Bar */}
+      {/* CENTER: Command Trigger Bar */}
       <div className="topbar-center">
         <button
           type="button"
@@ -341,7 +344,136 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <ExternalLink size={14} />
         </a>
+
+        {/* Mobile Menu / Close Toggle (<=768px) */}
+        <button
+          type="button"
+          className="topbar-mobile-menu-btn"
+          onClick={() => setIsMobileMenuOpen((v) => !v)}
+          aria-expanded={isMobileMenuOpen}
+          aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
+        >
+          {isMobileMenuOpen ? (
+            <>
+              <span>Close</span>
+              <X size={13} />
+            </>
+          ) : (
+            <>
+              <span>Menu</span>
+              <Menu size={13} />
+            </>
+          )}
+        </button>
       </div>
+
+      {isMobileMenuOpen && (
+        <div className="topbar-mobile-overlay" role="dialog" aria-label="Navigation menu">
+          <div className="topbar-mobile-overlay-inner">
+            <div className="topbar-mobile-section">
+              <span className="topbar-mobile-index font-mono">01</span>
+              <div className="topbar-mobile-group">
+                <button
+                  type="button"
+                  className="topbar-mobile-item"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    onOpenPalette("all");
+                  }}
+                >
+                  <span>Command Palette</span>
+                  <span className="font-mono topbar-mobile-meta">⌘K</span>
+                </button>
+                {onRescan && (
+                  <button
+                    type="button"
+                    className="topbar-mobile-item"
+                    disabled={loading}
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onRescan();
+                    }}
+                  >
+                    <span>Re-scan Repository</span>
+                    <RefreshCw size={14} className={loading ? "spin" : ""} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="topbar-mobile-section">
+              <span className="topbar-mobile-index font-mono">02</span>
+              <div className="topbar-mobile-group">
+                {onToggleSidebar && (
+                  <button
+                    type="button"
+                    className={`topbar-mobile-item ${isSidebarOpen ? "active" : ""}`}
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onToggleSidebar();
+                    }}
+                  >
+                    <span>File Explorer</span>
+                    <span className="font-mono topbar-mobile-meta">{isSidebarOpen ? "Open" : "Closed"}</span>
+                  </button>
+                )}
+                {onToggleInspector && (
+                  <button
+                    type="button"
+                    className={`topbar-mobile-item ${isInspectorOpen ? "active" : ""}`}
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onToggleInspector();
+                    }}
+                  >
+                    <span>Details Inspector</span>
+                    <span className="font-mono topbar-mobile-meta">{isInspectorOpen ? "Open" : "Closed"}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="topbar-mobile-section">
+              <span className="topbar-mobile-index font-mono">03</span>
+              <div className="topbar-mobile-group">
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    className="topbar-mobile-item"
+                    onClick={() => {
+                      onToggleTheme();
+                    }}
+                  >
+                    <span>Theme</span>
+                    <span className="font-mono topbar-mobile-meta">{theme === "dark" ? "Dark" : "Light"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="topbar-mobile-item"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    onOpenAbout();
+                  }}
+                >
+                  <span>Documentation &amp; Architecture</span>
+                  <HelpCircle size={14} />
+                </button>
+                <a
+                  href="https://github.com/rk0802p/RepoGraph"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="topbar-mobile-item"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                >
+                  <span>GitHub Repository</span>
+                  <ExternalLink size={14} />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 };
