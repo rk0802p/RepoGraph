@@ -1,18 +1,54 @@
 import { describe, it, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { createGzip } from 'node:zlib';
 import { Server } from 'node:http';
+import tar from 'tar-stream';
 import { createApp } from '../src/app.js';
 import {
   clearCloneCache,
+  CLONE_CACHE_ROOT,
+  CLONE_META_FILENAME,
   cloneRemoteRepository,
   evictStaleClones,
+  getClonedRepositoryById,
   RemoteRepoError,
   validateGitHubRepoUrl,
 } from '../src/services/remoteRepoService.js';
 import { resolveRepository } from '../src/services/workspaceResolver.js';
+
+interface MockTarEntry {
+  name: string;
+  content?: string;
+  type?: 'file' | 'directory' | 'symlink' | 'link';
+  linkname?: string;
+}
+
+function createTarGzResponse(entries: MockTarEntry[], status = 200): Response {
+  const pack = tar.pack();
+  for (const entry of entries) {
+    if (entry.type === 'symlink' || entry.type === 'link') {
+      pack.entry({
+        name: entry.name,
+        type: entry.type,
+        linkname: entry.linkname ?? '/etc/passwd',
+      });
+    } else if (entry.type === 'directory') {
+      pack.entry({ name: entry.name, type: 'directory' });
+    } else {
+      pack.entry({ name: entry.name, type: 'file' }, entry.content ?? '');
+    }
+  }
+  pack.finalize();
+
+  const gzipped = pack.pipe(createGzip());
+  const webStream = Readable.toWeb(gzipped) as ReadableStream<Uint8Array>;
+  return new Response(webStream, { status });
+}
 
 describe('Remote GitHub Repository Security & Clone Service', () => {
   let server: Server;
@@ -96,50 +132,34 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     }
   });
 
-  it('clones with hardened git flags, enforces size/file limits (413), and supports all repo endpoints', async () => {
-    let capturedFile = '';
-    let capturedArgs: readonly string[] = [];
-    let capturedEnv: NodeJS.ProcessEnv | undefined;
-    let capturedTimeout = 0;
+  it('fetches GitHub tarball, strips root prefix, writes metadata, and supports all repo endpoints', async () => {
+    let capturedUrl = '';
+    let capturedAccept = '';
 
     const entry = await cloneRemoteRepository('https://github.com/example/sample-lib', {
-      execFileFn: async (file, args, opts) => {
-        capturedFile = file;
-        capturedArgs = args;
-        capturedEnv = opts.env;
-        capturedTimeout = opts.timeout;
+      fetchFn: async (input, init) => {
+        capturedUrl = typeof input === 'string' ? input : input.toString();
+        const headers = new Headers(init?.headers);
+        capturedAccept = headers.get('accept') ?? '';
 
-        const targetDir = args[args.length - 1];
-        await mkdir(path.join(targetDir, 'src'), { recursive: true });
-        await writeFile(
-          path.join(targetDir, 'src', 'math.ts'),
-          'export function add(a: number, b: number) { return a + b; }\n',
-          'utf8'
-        );
-        await writeFile(
-          path.join(targetDir, 'src', 'app.ts'),
-          'import { add } from "./math";\nexport function run() { return add(1, 2); }\n',
-          'utf8'
-        );
-        return { stdout: '', stderr: '' };
+        return createTarGzResponse([
+          { name: 'example-sample-lib-abc1234/', type: 'directory' },
+          {
+            name: 'example-sample-lib-abc1234/src/math.ts',
+            content: 'export function add(a: number, b: number) { return a + b; }\n',
+          },
+          {
+            name: 'example-sample-lib-abc1234/src/app.ts',
+            content: 'import { add } from "./math";\nexport function run() { return add(1, 2); }\n',
+          },
+        ]);
       },
     });
 
-    assert.equal(capturedFile, 'git');
-    assert.deepEqual(capturedArgs.slice(0, 8), [
-      'clone',
-      '--depth=1',
-      '--single-branch',
-      '--no-tags',
-      '-c',
-      'core.symlinks=false',
-      '--filter=blob:limit=2m',
-      '--',
-    ]);
-    assert.equal(capturedArgs[8], 'https://github.com/example/sample-lib.git');
-    assert.equal(capturedEnv?.GIT_TERMINAL_PROMPT, '0');
-    assert.equal(capturedTimeout, 60_000);
+    assert.equal(capturedUrl, 'https://api.github.com/repos/example/sample-lib/tarball');
+    assert.equal(capturedAccept, 'application/vnd.github+json');
     assert.ok(existsSync(entry.targetDir));
+    assert.ok(existsSync(path.join(entry.targetDir, CLONE_META_FILENAME)));
 
     // Verify resolveRepository resolves the cloned repo ID
     const resolved = await resolveRepository(entry.id);
@@ -180,20 +200,59 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.ok(Array.isArray(impactBody.findings) && impactBody.findings.length >= 1);
   });
 
-  it('rejects clones exceeding MAX_FILE_COUNT with 413 and deletes temp directory', async () => {
-    let createdTargetDir = '';
+  it('rejects tarballs with symlinks or path traversal and cleans up temp directory', async () => {
+    const validated = validateGitHubRepoUrl('https://github.com/example/unsafe-tar');
+    const expectedDir = path.join(CLONE_CACHE_ROOT, validated.hash);
+
+    await assert.rejects(
+      async () => {
+        await cloneRemoteRepository('https://github.com/example/unsafe-tar', {
+          fetchFn: async () =>
+            createTarGzResponse([
+              { name: 'example-unsafe-tar-111/good.ts', content: 'export const x = 1;' },
+              { name: 'example-unsafe-tar-111/evil-link', type: 'symlink', linkname: '/etc/passwd' },
+            ]),
+        });
+      },
+      (err: unknown) => {
+        assert.ok(err instanceof RemoteRepoError);
+        assert.equal(err.statusCode, 400);
+        return true;
+      }
+    );
+    assert.equal(existsSync(expectedDir), false);
+
+    await assert.rejects(
+      async () => {
+        await cloneRemoteRepository('https://github.com/example/unsafe-tar', {
+          fetchFn: async () =>
+            createTarGzResponse([
+              { name: 'example-unsafe-tar-111/../../escape.ts', content: 'bad' },
+            ]),
+        });
+      },
+      (err: unknown) => {
+        assert.ok(err instanceof RemoteRepoError);
+        assert.equal(err.statusCode, 400);
+        return true;
+      }
+    );
+    assert.equal(existsSync(expectedDir), false);
+  });
+
+  it('rejects archives exceeding MAX_FILE_COUNT with 413 during streaming and deletes temp directory', async () => {
+    const validated = validateGitHubRepoUrl('https://github.com/example/too-many-files');
+    const expectedDir = path.join(CLONE_CACHE_ROOT, validated.hash);
 
     await assert.rejects(
       async () => {
         await cloneRemoteRepository('https://github.com/example/too-many-files', {
           maxFiles: 1,
-          execFileFn: async (_file, args) => {
-            createdTargetDir = args[args.length - 1];
-            await mkdir(createdTargetDir, { recursive: true });
-            await writeFile(path.join(createdTargetDir, 'a.ts'), 'export const a = 1;', 'utf8');
-            await writeFile(path.join(createdTargetDir, 'b.ts'), 'export const b = 2;', 'utf8');
-            return { stdout: '', stderr: '' };
-          },
+          fetchFn: async () =>
+            createTarGzResponse([
+              { name: 'example-too-many-files-111/a.ts', content: 'export const a = 1;' },
+              { name: 'example-too-many-files-111/b.ts', content: 'export const b = 2;' },
+            ]),
         });
       },
       (err: unknown) => {
@@ -203,18 +262,54 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
       }
     );
 
-    assert.ok(createdTargetDir.length > 0);
-    assert.equal(existsSync(createdTargetDir), false);
+    assert.equal(existsSync(expectedDir), false);
+  });
+
+  it('rehydrates a cloned repository from .repograph-meta.json when in-memory cache is cold', async () => {
+    const hash = crypto
+      .createHash('sha256')
+      .update('example/cold-rehydrate')
+      .digest('hex')
+      .slice(0, 16);
+    const id = `repo-gh-${hash}`;
+    const targetDir = path.join(CLONE_CACHE_ROOT, hash);
+
+    await mkdir(targetDir, { recursive: true });
+    await writeFile(
+      path.join(targetDir, CLONE_META_FILENAME),
+      JSON.stringify({
+        id,
+        hash,
+        owner: 'example',
+        repo: 'cold-rehydrate',
+        repoName: 'example/cold-rehydrate',
+        canonicalUrl: 'https://github.com/example/cold-rehydrate',
+        sanitizedUrl: 'https://github.com/example/cold-rehydrate.git',
+        targetDir,
+        fileCount: 1,
+        totalBytes: 20,
+        createdAt: Date.now(),
+        lastAccessedAt: Date.now(),
+      }),
+      'utf8'
+    );
+
+    try {
+      const rehydrated = getClonedRepositoryById(id);
+      assert.ok(rehydrated);
+      assert.equal(rehydrated.id, id);
+      assert.equal(rehydrated.repoName, 'example/cold-rehydrate');
+    } finally {
+      await rm(targetDir, { recursive: true, force: true });
+    }
   });
 
   it('evicts stale clones when TTL expires', async () => {
     const entry = await cloneRemoteRepository('https://github.com/example/evict-me', {
-      execFileFn: async (_file, args) => {
-        const targetDir = args[args.length - 1];
-        await mkdir(targetDir, { recursive: true });
-        await writeFile(path.join(targetDir, 'index.ts'), 'export const x = 1;', 'utf8');
-        return { stdout: '', stderr: '' };
-      },
+      fetchFn: async () =>
+        createTarGzResponse([
+          { name: 'example-evict-me-111/index.ts', content: 'export const x = 1;' },
+        ]),
     });
 
     assert.ok(existsSync(entry.targetDir));

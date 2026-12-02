@@ -1,18 +1,20 @@
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { createGunzip } from 'node:zlib';
+import tar from 'tar-stream';
 import { config } from '../config/index.js';
-
-const execFileAsync = promisify(execFile);
+import { isPathInside } from './workspaceResolver.js';
 
 export const CLONE_CACHE_ROOT = path.join(os.tmpdir(), 'repograph-clones');
 export const DEFAULT_CLONE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const DEFAULT_MAX_CACHED_CLONES = 10;
-export const CLONE_TIMEOUT_MS = 60_000;
+export const CLONE_TIMEOUT_MS = 30_000;
+export const CLONE_META_FILENAME = '.repograph-meta.json';
 
 const GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
 const SHELL_META_REGEX = /[;&|`$(){}<>\n\r\t\0\\'\s"]/;
@@ -57,11 +59,7 @@ export interface CloneRemoteOptions {
   maxEntries?: number;
   maxRepoSizeMb?: number;
   maxFiles?: number;
-  execFileFn?: (
-    file: string,
-    args: readonly string[],
-    options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv }
-  ) => Promise<{ stdout: string; stderr: string }>;
+  fetchFn?: typeof fetch;
 }
 
 const cloneCache = new Map<string, CachedCloneEntry>();
@@ -168,38 +166,70 @@ export function validateGitHubRepoUrl(rawUrl: unknown): ValidatedGitHubUrl {
   };
 }
 
-/**
- * Measures total disk size (all files) and source file count (excluding .git)
- * inside a cloned directory.
- */
-async function measureDirectoryStats(
-  rootDir: string
-): Promise<{ totalBytes: number; fileCount: number }> {
-  let totalBytes = 0;
-  let fileCount = 0;
+function computeRepoHash(owner: string, repo: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${owner.toLowerCase()}/${repo.toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16);
+}
 
-  async function walk(currentDir: string, insideGitDir: boolean): Promise<void> {
-    const entries = await readdir(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const fullPath = path.join(currentDir, entry.name);
-      const isGit = insideGitDir || entry.name === '.git';
-      if (entry.isDirectory()) {
-        await walk(fullPath, isGit);
-      } else if (entry.isFile()) {
-        const info = await stat(fullPath);
-        totalBytes += info.size;
-        if (!isGit) {
-          fileCount += 1;
-        }
-      }
+function rehydrateCloneEntry(idOrName: string): CachedCloneEntry | undefined {
+  let candidateHash: string | null = null;
+  if (idOrName.startsWith('repo-gh-')) {
+    const suffix = idOrName.slice('repo-gh-'.length);
+    if (/^[a-f0-9]{16}$/i.test(suffix)) {
+      candidateHash = suffix.toLowerCase();
     }
+  } else if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(idOrName)) {
+    const [owner, repo] = idOrName.split('/');
+    candidateHash = computeRepoHash(owner, repo);
   }
 
-  await walk(rootDir, false);
-  return { totalBytes, fileCount };
+  if (!candidateHash) {
+    return undefined;
+  }
+
+  const targetDir = path.join(CLONE_CACHE_ROOT, candidateHash);
+  const metaPath = path.join(targetDir, CLONE_META_FILENAME);
+  if (!existsSync(targetDir) || !existsSync(metaPath)) {
+    return undefined;
+  }
+
+  try {
+    const raw = readFileSync(metaPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<CachedCloneEntry>;
+    if (
+      typeof parsed.id !== 'string' ||
+      typeof parsed.hash !== 'string' ||
+      typeof parsed.owner !== 'string' ||
+      typeof parsed.repo !== 'string' ||
+      typeof parsed.repoName !== 'string'
+    ) {
+      return undefined;
+    }
+
+    const entry: CachedCloneEntry = {
+      id: parsed.id,
+      hash: parsed.hash,
+      owner: parsed.owner,
+      repo: parsed.repo,
+      repoName: parsed.repoName,
+      canonicalUrl: parsed.canonicalUrl ?? `https://github.com/${parsed.owner}/${parsed.repo}`,
+      sanitizedUrl: parsed.sanitizedUrl ?? `https://github.com/${parsed.owner}/${parsed.repo}.git`,
+      targetDir,
+      fileCount: typeof parsed.fileCount === 'number' ? parsed.fileCount : 0,
+      totalBytes: typeof parsed.totalBytes === 'number' ? parsed.totalBytes : 0,
+      createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
+      lastAccessedAt: Date.now(),
+    };
+
+    cloneCache.set(entry.hash, entry);
+    cloneById.set(entry.id, entry);
+    return entry;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -262,7 +292,7 @@ export function getClonedRepositoryById(idOrName: string): CachedCloneEntry | un
     }
   }
 
-  return undefined;
+  return rehydrateCloneEntry(idOrName);
 }
 
 /**
@@ -279,10 +309,155 @@ export async function clearCloneCache(): Promise<void> {
   );
 }
 
+async function extractTarballStream(
+  body: ReadableStream<Uint8Array>,
+  targetDir: string,
+  repoName: string,
+  maxBytes: number,
+  maxFiles: number
+): Promise<{ fileCount: number; totalBytes: number }> {
+  let fileCount = 0;
+  let totalBytes = 0;
+
+  const extract = tar.extract();
+  const gunzip = createGunzip();
+  const nodeReadable = Readable.fromWeb(body as NodeReadableStream<Uint8Array>);
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      nodeReadable.destroy();
+      gunzip.destroy();
+      extract.destroy();
+      reject(err);
+    };
+
+    extract.on('entry', (header, stream, next) => {
+      (async () => {
+        if (header.type === 'symlink' || header.type === 'link') {
+          stream.resume();
+          throw new RemoteRepoError(
+            `Repository "${repoName}" contains disallowed symlink or hardlink entry "${header.name}".`,
+            400
+          );
+        }
+
+        const rawName = header.name;
+        if (
+          rawName.includes('\0') ||
+          rawName.startsWith('/') ||
+          rawName.startsWith('\\') ||
+          rawName.split(/[\\/]/).includes('..')
+        ) {
+          stream.resume();
+          throw new RemoteRepoError(
+            `Repository "${repoName}" contains unsafe archive path "${rawName}".`,
+            400
+          );
+        }
+
+        const normalized = rawName.replace(/\\/g, '/');
+        const slashIdx = normalized.indexOf('/');
+        if (slashIdx === -1) {
+          stream.resume();
+          next();
+          return;
+        }
+
+        const relPath = normalized.slice(slashIdx + 1);
+        if (!relPath) {
+          stream.resume();
+          next();
+          return;
+        }
+
+        const destPath = path.resolve(targetDir, relPath);
+        if (!isPathInside(targetDir, destPath)) {
+          stream.resume();
+          throw new RemoteRepoError(
+            `Repository "${repoName}" archive entry escapes target directory.`,
+            400
+          );
+        }
+
+        if (header.type === 'directory') {
+          await mkdir(destPath, { recursive: true });
+          stream.resume();
+          next();
+          return;
+        }
+
+        if (header.type !== 'file') {
+          stream.resume();
+          next();
+          return;
+        }
+
+        fileCount += 1;
+        if (fileCount > maxFiles) {
+          stream.resume();
+          throw new RemoteRepoError(
+            `Repository "${repoName}" exceeds configured safety limits (${fileCount} files; max ${maxFiles} files / ${(maxBytes / (1024 * 1024)).toFixed(0)} MB).`,
+            413
+          );
+        }
+
+        if (typeof header.size === 'number' && totalBytes + header.size > maxBytes) {
+          stream.resume();
+          throw new RemoteRepoError(
+            `Repository "${repoName}" exceeds configured safety limits (${fileCount} files / ${((totalBytes + header.size) / (1024 * 1024)).toFixed(1)} MB; max ${maxFiles} files / ${(maxBytes / (1024 * 1024)).toFixed(0)} MB).`,
+            413
+          );
+        }
+
+        await mkdir(path.dirname(destPath), { recursive: true });
+        await new Promise<void>((writeResolve, writeReject) => {
+          const out = createWriteStream(destPath);
+          stream.on('data', (chunk: unknown) => {
+            totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+            if (totalBytes > maxBytes) {
+              const limitErr = new RemoteRepoError(
+                `Repository "${repoName}" exceeds configured safety limits (${fileCount} files / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB; max ${maxFiles} files / ${(maxBytes / (1024 * 1024)).toFixed(0)} MB).`,
+                413
+              );
+              out.destroy();
+              stream.destroy();
+              writeReject(limitErr);
+            }
+          });
+          stream.on('error', writeReject);
+          out.on('error', writeReject);
+          out.on('finish', writeResolve);
+          stream.pipe(out);
+        });
+
+        next();
+      })().catch(fail);
+    });
+
+    extract.on('finish', () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    });
+
+    nodeReadable.on('error', fail);
+    gunzip.on('error', fail);
+    extract.on('error', fail);
+
+    nodeReadable.pipe(gunzip).pipe(extract);
+  });
+
+  return { fileCount, totalBytes };
+}
+
 /**
- * Validates a GitHub URL, reuses an active cached clone if fresh, or performs a
- * hardened shallow clone via `execFile` (no shell interpolation) and enforces
- * `MAX_REPO_SIZE_MB` and `MAX_FILE_COUNT`.
+ * Validates a GitHub URL, reuses an active cached clone if fresh, or streams
+ * the repository tarball via the GitHub API and enforces `MAX_REPO_SIZE_MB`
+ * and `MAX_FILE_COUNT` during extraction.
  */
 export async function cloneRemoteRepository(
   rawUrl: unknown,
@@ -293,7 +468,7 @@ export async function cloneRemoteRepository(
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_CACHED_CLONES;
   const maxRepoSizeMb = options.maxRepoSizeMb ?? config.limits.maxRepoSizeMb;
   const maxFiles = options.maxFiles ?? config.limits.maxFiles;
-  const runExecFile = options.execFileFn ?? execFileAsync;
+  const runFetch = options.fetchFn ?? fetch;
 
   await evictStaleClones(ttlMs, maxEntries);
 
@@ -314,60 +489,81 @@ export async function cloneRemoteRepository(
     await mkdir(CLONE_CACHE_ROOT, { recursive: true });
     const targetDir = path.join(CLONE_CACHE_ROOT, validated.hash);
 
-    // Ensure clean target directory before cloning
+    // Ensure clean target directory before extracting
     await rm(targetDir, { recursive: true, force: true });
+    await mkdir(targetDir, { recursive: true });
+
+    const tarballUrl = `https://api.github.com/repos/${encodeURIComponent(validated.owner)}/${encodeURIComponent(validated.repo)}/tarball`;
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'RepoGraph/1.0',
+    };
+    const githubToken = process.env.GITHUB_TOKEN?.trim();
+    if (githubToken) {
+      headers.Authorization = `Bearer ${githubToken}`;
+    }
+
+    let fileCount = 0;
+    let totalBytes = 0;
 
     try {
-      await runExecFile(
-        'git',
-        [
-          'clone',
-          '--depth=1',
-          '--single-branch',
-          '--no-tags',
-          '-c',
-          'core.symlinks=false',
-          '--filter=blob:limit=2m',
-          '--',
-          validated.sanitizedUrl,
-          targetDir,
-        ],
-        {
-          timeout: CLONE_TIMEOUT_MS,
-          maxBuffer: 10 * 1024 * 1024,
-          env: {
-            ...process.env,
-            GIT_TERMINAL_PROMPT: '0',
-          },
+      const response = await runFetch(tarballUrl, {
+        headers,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(CLONE_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        if (response.status === 404) {
+          throw new RemoteRepoError(
+            `GitHub repository "${validated.repoName}" was not found or is private.`,
+            404
+          );
         }
+        if (response.status === 403 || response.status === 429) {
+          throw new RemoteRepoError(
+            `GitHub API rate limit or access denied while fetching "${validated.repoName}".`,
+            response.status === 429 ? 429 : 502
+          );
+        }
+        throw new RemoteRepoError(
+          `Failed to fetch GitHub repository "${validated.repoName}" (HTTP ${response.status}).`,
+          502
+        );
+      }
+
+      if (!response.body) {
+        throw new RemoteRepoError(
+          `Empty response body while fetching GitHub repository "${validated.repoName}".`,
+          502
+        );
+      }
+
+      const maxBytes = maxRepoSizeMb * 1024 * 1024;
+      const stats = await extractTarballStream(
+        response.body as ReadableStream<Uint8Array>,
+        targetDir,
+        validated.repoName,
+        maxBytes,
+        maxFiles
       );
+      fileCount = stats.fileCount;
+      totalBytes = stats.totalBytes;
     } catch (err: unknown) {
       await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
 
-      const errObj = err as { killed?: boolean; code?: string | number; stderr?: string; message?: string };
-      if (errObj.killed || errObj.code === 'ETIMEDOUT') {
-        throw new RemoteRepoError('Git clone timed out after 60 seconds.', 504);
+      if (err instanceof RemoteRepoError) {
+        throw err;
       }
 
-      const stderr = typeof errObj.stderr === 'string' ? errObj.stderr.toLowerCase() : '';
-      if (stderr.includes('not found') || stderr.includes('repository') && stderr.includes('not found')) {
-        throw new RemoteRepoError(`GitHub repository "${validated.repoName}" was not found or is private.`, 404);
+      const errObj = err as { name?: string; code?: string };
+      if (errObj.name === 'TimeoutError' || errObj.name === 'AbortError' || errObj.code === 'ETIMEDOUT') {
+        throw new RemoteRepoError('GitHub tarball download timed out after 30 seconds.', 504);
       }
 
       throw new RemoteRepoError(
-        `Failed to clone GitHub repository "${validated.repoName}". Ensure it is a public repository.`,
+        `Failed to download GitHub repository "${validated.repoName}". Ensure it is a public repository.`,
         502
-      );
-    }
-
-    const { totalBytes, fileCount } = await measureDirectoryStats(targetDir);
-    const maxBytes = maxRepoSizeMb * 1024 * 1024;
-
-    if (totalBytes > maxBytes || fileCount > maxFiles) {
-      await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
-      throw new RemoteRepoError(
-        `Repository "${validated.repoName}" exceeds configured safety limits (${fileCount} files / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB; max ${maxFiles} files / ${maxRepoSizeMb} MB).`,
-        413
       );
     }
 
@@ -386,6 +582,12 @@ export async function cloneRemoteRepository(
       createdAt: now,
       lastAccessedAt: now,
     };
+
+    await writeFile(
+      path.join(targetDir, CLONE_META_FILENAME),
+      JSON.stringify(entry),
+      'utf8'
+    );
 
     cloneCache.set(validated.hash, entry);
     cloneById.set(entry.id, entry);

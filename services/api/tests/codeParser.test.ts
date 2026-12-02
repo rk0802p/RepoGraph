@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseCode } from "../src/services/codeParser.js";
+import { createTypeScriptCompilerAdapter, parseCode } from "../src/services/codeParser.js";
 
 test("extracts JavaScript functions, classes, and imports", () => {
   const source = `
@@ -180,4 +180,54 @@ test("reports parseError on syntax errors while returning partial symbols and im
   assert.ok(typeof result.parseError === "string" && result.parseError.length > 0);
   assert.ok(result.imports.some((i) => i.source === "./ok"));
   assert.ok(result.symbols.some((s) => s.name === "validFn"));
+});
+
+test("pure-JS TypeScript compiler adapter matches tree-sitter symbol and import extraction", () => {
+  const adapter = createTypeScriptCompilerAdapter();
+  const source = `
+    import type { User } from "./user";
+    import { helper } from "./helper";
+    export type { UserDTO } from "./dto";
+    const mod = require("./cjs");
+    const lazy = import("./lazy");
+
+    interface Account { id: string; }
+    type Role = "admin" | "user";
+    const [first, second] = pair;
+    const { name, age: userAge } = profile;
+    const arrowFn = (x: number) => x * 2;
+
+    export default class Service {
+      run() {}
+    }
+  `;
+
+  const result = adapter.parse(source);
+  const symbolKeys = result.symbols.map((s) => `${s.kind}:${s.name}`);
+
+  assert.ok(symbolKeys.includes("interface:Account"));
+  assert.ok(symbolKeys.includes("type:Role"));
+  assert.ok(symbolKeys.includes("variable:first"));
+  assert.ok(symbolKeys.includes("variable:second"));
+  assert.ok(symbolKeys.includes("variable:name"));
+  assert.ok(symbolKeys.includes("variable:userAge"));
+  assert.ok(!result.symbols.some((s) => s.name === "age"));
+  assert.ok(symbolKeys.includes("function:arrowFn"));
+  assert.ok(symbolKeys.includes("class:Service"));
+  assert.ok(symbolKeys.includes("function:Service.run"));
+
+  assert.equal(result.imports.length, 5);
+  assert.equal(result.imports[0]?.isTypeOnly, true);
+  assert.equal(result.imports[1]?.source, "./helper");
+  assert.equal(result.imports[2]?.isReExport, true);
+  assert.equal(result.imports[2]?.isTypeOnly, true);
+  assert.equal(result.imports[3]?.isDynamic, true);
+  assert.equal(result.imports[4]?.isDynamic, true);
+
+  const anonDefault = adapter.parse(`export default class { ping() {} }`);
+  assert.ok(anonDefault.symbols.some((s) => s.kind === "class" && s.name === "default"));
+  assert.ok(anonDefault.symbols.some((s) => s.kind === "function" && s.name === "default.ping"));
+
+  const broken = adapter.parse(`export function broken( {`);
+  assert.ok(typeof broken.parseError === "string" && broken.parseError.length > 0);
 });

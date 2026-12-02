@@ -1,7 +1,9 @@
-import Parser from "tree-sitter";
-import JavaScript from "tree-sitter-javascript";
-import TypeScript from "@sengac/tree-sitter-typescript";
+import { createRequire } from "node:module";
+import type Parser from "tree-sitter";
+import ts from "typescript";
 import type { CodeSymbol, CodeImport } from "@repograph/shared-types";
+
+const require = createRequire(import.meta.url);
 
 export type { CodeSymbol, CodeImport };
 
@@ -317,12 +319,249 @@ function extractImports(root: Parser.SyntaxNode): CodeImport[] {
   return imports;
 }
 
+function collectTsBindingNames(nameNode: ts.BindingName): string[] {
+  if (ts.isIdentifier(nameNode)) {
+    return [nameNode.text];
+  }
+  if (ts.isObjectBindingPattern(nameNode)) {
+    return nameNode.elements.flatMap((el) => collectTsBindingNames(el.name));
+  }
+  if (ts.isArrayBindingPattern(nameNode)) {
+    return nameNode.elements.flatMap((el) =>
+      ts.isOmittedExpression(el) ? [] : collectTsBindingNames(el.name)
+    );
+  }
+  return [];
+}
+
+function getTsLineRange(
+  sourceFile: ts.SourceFile,
+  node: ts.Node
+): { startLine: number; endLine: number } {
+  const startLine =
+    sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+  const endLine =
+    sourceFile.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+  return { startLine, endLine };
+}
+
+function getTsPropertyNameText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+    return name.text;
+  }
+  return null;
+}
+
+function extractTsClassMethods(
+  sourceFile: ts.SourceFile,
+  classNode: ts.ClassLikeDeclaration,
+  className: string,
+  addSymbol: (name: string, kind: CodeSymbol["kind"], node: ts.Node) => void
+): void {
+  for (const member of classNode.members) {
+    if (
+      !ts.isMethodDeclaration(member) &&
+      !ts.isGetAccessorDeclaration(member) &&
+      !ts.isSetAccessorDeclaration(member)
+    ) {
+      continue;
+    }
+    const methodName = getTsPropertyNameText(member.name);
+    if (!methodName) {
+      continue;
+    }
+    addSymbol(`${className}.${methodName}`, "function", member);
+  }
+}
+
+function hasDefaultModifier(node: ts.Node): boolean {
+  if (!ts.canHaveModifiers(node)) {
+    return false;
+  }
+  const modifiers = ts.getModifiers(node);
+  return Boolean(modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword));
+}
+
+function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
+  const symbols: CodeSymbol[] = [];
+
+  const addSymbol = (name: string, kind: CodeSymbol["kind"], node: ts.Node) => {
+    const { startLine, endLine } = getTsLineRange(sourceFile, node);
+    symbols.push({ name, kind, startLine, endLine });
+  };
+
+  for (const stmt of sourceFile.statements) {
+    if (
+      ts.isImportDeclaration(stmt) ||
+      ts.isImportEqualsDeclaration(stmt) ||
+      ts.isExportDeclaration(stmt)
+    ) {
+      continue;
+    }
+
+    const isDefault = hasDefaultModifier(stmt);
+
+    if (ts.isFunctionDeclaration(stmt)) {
+      const name = stmt.name?.text ?? (isDefault ? "default" : null);
+      if (name) {
+        addSymbol(name, "function", stmt);
+      }
+      continue;
+    }
+
+    if (ts.isClassDeclaration(stmt)) {
+      const name = stmt.name?.text ?? (isDefault ? "default" : null);
+      if (name) {
+        addSymbol(name, "class", stmt);
+        extractTsClassMethods(sourceFile, stmt, name, addSymbol);
+      }
+      continue;
+    }
+
+    if (ts.isInterfaceDeclaration(stmt)) {
+      addSymbol(stmt.name.text, "interface", stmt);
+      continue;
+    }
+
+    if (ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt)) {
+      addSymbol(stmt.name.text, "type", stmt);
+      continue;
+    }
+
+    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+      const expr = stmt.expression;
+      if (ts.isFunctionExpression(expr) || ts.isArrowFunction(expr)) {
+        const name = (ts.isFunctionExpression(expr) ? expr.name?.text : undefined) ?? "default";
+        addSymbol(name, "function", expr);
+      } else if (ts.isClassExpression(expr)) {
+        const name = expr.name?.text ?? "default";
+        addSymbol(name, "class", expr);
+        extractTsClassMethods(sourceFile, expr, name, addSymbol);
+      }
+      continue;
+    }
+
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        const kind: CodeSymbol["kind"] =
+          decl.initializer &&
+          (ts.isArrowFunction(decl.initializer) ||
+            ts.isFunctionExpression(decl.initializer))
+            ? "function"
+            : "variable";
+
+        for (const name of collectTsBindingNames(decl.name)) {
+          addSymbol(name, kind, decl);
+        }
+      }
+    }
+  }
+
+  return symbols;
+}
+
+function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
+  const imports: CodeImport[] = [];
+
+  function visit(node: ts.Node): void {
+    if (ts.isImportDeclaration(node)) {
+      if (ts.isStringLiteral(node.moduleSpecifier)) {
+        const entry: CodeImport = {
+          source: node.moduleSpecifier.text,
+          startLine: getTsLineRange(sourceFile, node).startLine,
+        };
+        if (node.importClause?.isTypeOnly) {
+          entry.isTypeOnly = true;
+        }
+        imports.push(entry);
+      }
+    } else if (ts.isExportDeclaration(node)) {
+      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        const entry: CodeImport = {
+          source: node.moduleSpecifier.text,
+          startLine: getTsLineRange(sourceFile, node).startLine,
+          isReExport: true,
+        };
+        if (node.isTypeOnly) {
+          entry.isTypeOnly = true;
+        }
+        imports.push(entry);
+      }
+    } else if (ts.isCallExpression(node)) {
+      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire =
+        ts.isIdentifier(node.expression) && node.expression.text === "require";
+      if (
+        (isDynamicImport || isRequire) &&
+        node.arguments.length > 0 &&
+        ts.isStringLiteral(node.arguments[0])
+      ) {
+        imports.push({
+          source: node.arguments[0].text,
+          startLine: getTsLineRange(sourceFile, node).startLine,
+          isDynamic: true,
+        });
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return imports;
+}
+
+export function createTypeScriptCompilerAdapter(
+  id = "typescript-compiler",
+  extensions: readonly string[] = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"],
+  scriptKind: ts.ScriptKind = ts.ScriptKind.TSX
+): LanguageParserAdapter {
+  const virtualFileName =
+    scriptKind === ts.ScriptKind.TSX
+      ? "file.tsx"
+      : scriptKind === ts.ScriptKind.JSX
+        ? "file.jsx"
+        : scriptKind === ts.ScriptKind.JS
+          ? "file.js"
+          : "file.ts";
+
+  return {
+    id,
+    extensions,
+    parse(source: string): ParsedCode {
+      const sourceFile = ts.createSourceFile(
+        virtualFileName,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        scriptKind
+      );
+      const symbols = extractTsSymbols(sourceFile);
+      const imports = extractTsImports(sourceFile);
+
+      const parseDiagnostics = (
+        sourceFile as ts.SourceFile & { parseDiagnostics?: ts.DiagnosticWithLocation[] }
+      ).parseDiagnostics;
+      if (parseDiagnostics && parseDiagnostics.length > 0) {
+        return {
+          symbols,
+          imports,
+          parseError: "Syntax error detected during AST parsing",
+        };
+      }
+
+      return { symbols, imports };
+    },
+  };
+}
+
 function createTreeSitterJsTsAdapter(
+  ParserCtor: typeof Parser,
   id: string,
   extensions: readonly string[],
   language: Parameters<Parser["setLanguage"]>[0]
 ): LanguageParserAdapter {
-  const parser = new Parser();
+  const parser = new ParserCtor();
   parser.setLanguage(language);
 
   return {
@@ -349,20 +588,64 @@ function createTreeSitterJsTsAdapter(
 
 export const parserRegistry = new ParserRegistry();
 
-parserRegistry.register(
-  createTreeSitterJsTsAdapter(
-    "javascript",
-    [".js", ".jsx", ".mjs", ".cjs"],
-    JavaScript
-  ),
-  { isDefault: true }
-);
-parserRegistry.register(
-  createTreeSitterJsTsAdapter("typescript", [".ts", ".mts", ".cts"], TypeScript.typescript)
-);
-parserRegistry.register(
-  createTreeSitterJsTsAdapter("tsx", [".tsx"], TypeScript.tsx)
-);
+let registeredTreeSitter = false;
+if (!process.env.VERCEL) {
+  try {
+    const ParserCtor = require("tree-sitter") as typeof Parser;
+    const JavaScript = require("tree-sitter-javascript") as Parameters<
+      Parser["setLanguage"]
+    >[0];
+    const TypeScript = require("@sengac/tree-sitter-typescript") as {
+      typescript: Parameters<Parser["setLanguage"]>[0];
+      tsx: Parameters<Parser["setLanguage"]>[0];
+    };
+
+    parserRegistry.register(
+      createTreeSitterJsTsAdapter(
+        ParserCtor,
+        "javascript",
+        [".js", ".jsx", ".mjs", ".cjs"],
+        JavaScript
+      ),
+      { isDefault: true }
+    );
+    parserRegistry.register(
+      createTreeSitterJsTsAdapter(
+        ParserCtor,
+        "typescript",
+        [".ts", ".mts", ".cts"],
+        TypeScript.typescript
+      )
+    );
+    parserRegistry.register(
+      createTreeSitterJsTsAdapter(ParserCtor, "tsx", [".tsx"], TypeScript.tsx)
+    );
+    registeredTreeSitter = true;
+  } catch {
+    registeredTreeSitter = false;
+  }
+}
+
+if (!registeredTreeSitter) {
+  parserRegistry.register(
+    createTypeScriptCompilerAdapter(
+      "javascript",
+      [".js", ".jsx", ".mjs", ".cjs"],
+      ts.ScriptKind.JSX
+    ),
+    { isDefault: true }
+  );
+  parserRegistry.register(
+    createTypeScriptCompilerAdapter(
+      "typescript",
+      [".ts", ".mts", ".cts"],
+      ts.ScriptKind.TS
+    )
+  );
+  parserRegistry.register(
+    createTypeScriptCompilerAdapter("tsx", [".tsx"], ts.ScriptKind.TSX)
+  );
+}
 
 export function parseCode(source: string, extension: string): ParsedCode {
   return parserRegistry.parse(source, extension);
