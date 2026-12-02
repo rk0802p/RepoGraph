@@ -53,6 +53,42 @@ export function getLayoutConfig(name: GraphLayoutName): LayoutOptions {
   }
 }
 
+export const DEFAULT_MIN_READABLE_ZOOM = 0.75;
+
+/**
+ * Smoothly fits the viewport to `elements` while clamping zoom to at least `minReadableZoom`.
+ */
+export function animateFitWithSafeZoom(
+  cy: Core,
+  elements: ReturnType<Core["elements"]>,
+  padding: number = 40,
+  minReadableZoom: number = DEFAULT_MIN_READABLE_ZOOM,
+  duration: number = 350
+) {
+  if (cy.destroyed() || elements.length === 0) return;
+
+  const prevZoom = cy.zoom();
+  const prevPan = { ...cy.pan() };
+
+  cy.fit(elements, padding);
+  const clampedZoom = Math.max(cy.zoom(), minReadableZoom);
+  if (cy.zoom() < minReadableZoom) {
+    cy.zoom(clampedZoom);
+    cy.center(elements);
+  }
+  const targetPan = { ...cy.pan() };
+
+  cy.viewport({ zoom: prevZoom, pan: prevPan });
+  cy.animate(
+    {
+      zoom: clampedZoom,
+      pan: targetPan,
+      duration,
+    },
+    { queue: false }
+  );
+}
+
 /**
  * Safely runs layout on Cytoscape instance and fits with readable zoom clamping.
  */
@@ -60,7 +96,7 @@ export function runLayoutWithSafeFit(
   cy: Core,
   layoutName: GraphLayoutName,
   padding: number = 40,
-  minReadableZoom: number = 0.75
+  minReadableZoom: number = DEFAULT_MIN_READABLE_ZOOM
 ) {
   if (cy.destroyed()) return;
 

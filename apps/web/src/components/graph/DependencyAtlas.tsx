@@ -15,6 +15,7 @@ import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../ap
 import { getGraphStyles, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
+  animateFitWithSafeZoom,
   runLayoutWithSafeFit,
   type GraphLayoutName,
 } from "./graphLayouts";
@@ -311,13 +312,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
-        cy.animate(
-          {
-            fit: { eles: impactCluster, padding: 85 },
-            duration: 400,
-          },
-          { queue: false }
-        );
+        animateFitWithSafeZoom(cy, impactCluster, 85, 0.75, 400);
       }
 
       return;
@@ -344,13 +339,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         incomingNodes.removeClass("dimmed").addClass("neighbor-incoming");
 
         const cluster = selectedNode.neighborhood().nodes().add(selectedNode);
-        cy.animate(
-          {
-            fit: { eles: cluster, padding: 85 },
-            duration: 350,
-          },
-          { queue: false }
-        );
+        animateFitWithSafeZoom(cy, cluster, 85, 0.75, 350);
       }
     }
   }, [impactReport, selectedFile]);
@@ -388,7 +377,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       const node = cy.getElementById(selectedFile.path);
       if (node.length > 0) {
         const cluster = node.neighborhood().nodes().add(node);
-        cy.animate({ fit: { eles: cluster, padding: 80 }, duration: 300 });
+        animateFitWithSafeZoom(cy, cluster, 80, 0.75, 300);
         return;
       }
     }
@@ -396,12 +385,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     if (impactReport) {
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
-        cy.animate({ fit: { eles: impactCluster, padding: 80 }, duration: 300 });
+        animateFitWithSafeZoom(cy, impactCluster, 80, 0.75, 300);
         return;
       }
     }
 
-    cy.animate({ fit: { eles: cy.elements(), padding: 40 }, duration: 300 });
+    animateFitWithSafeZoom(cy, cy.elements(), 40, 0.75, 300);
   }
 
   function handleZoomIn() {
