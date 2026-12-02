@@ -1885,11 +1885,11 @@
 .inspector-tabs-bar,
 .inspector-tabs {
   display: flex;
-  align-items: center;
-  padding: 4px 10px;
-  gap: 2px;
-  border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--bg-subtle);
+  align-items: stretch;
+  padding: 0 12px;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-panel);
   overflow-x: auto;
 }
 
@@ -1898,40 +1898,45 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 8px 4px;
   font-size: 11px;
-  font-weight: 500;
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
+  font-weight: 400;
+  border-radius: 0px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--color-text-secondary);
   white-space: nowrap;
   background: transparent;
-  border: none;
+  border-top: none;
+  border-left: none;
+  border-right: none;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .inspector-tab:hover,
 .inspector-tab-btn:hover {
-  color: var(--text-primary);
+  color: var(--color-text-primary);
 }
 
 .inspector-tab.active,
 .inspector-tab-btn.active {
-  background-color: var(--bg-panel);
+  background-color: transparent;
   color: var(--color-accent);
-  box-shadow: var(--shadow-xs);
-  font-weight: 600;
+  border-bottom-color: var(--color-accent);
+  font-weight: 500;
 }
 
 .inspector-tab.tab-impact.active {
   color: var(--color-impact);
+  border-bottom-color: var(--color-impact);
 }
 
 .tab-count {
   font-size: 10px;
   padding: 0 4px;
-  background-color: var(--bg-subtle);
-  border-radius: var(--radius-pill);
+  background-color: var(--color-app);
+  border-radius: 0px;
 }
 
 .inspector-body,
@@ -1950,7 +1955,7 @@
   gap: 12px;
 }
 
-/* Precision Metric Cards (2-Column Grid: Imports, Dependencies, Dependents, Total Centrality) */
+/* Ruled Editorial Stat Blocks */
 .metric-tiles-grid,
 .inspector-metrics-grid {
   display: grid;
@@ -1963,32 +1968,34 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  height: 68px;
+  height: 66px;
   padding: 8px 12px;
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  background-color: var(--color-app);
+  border: 1px solid var(--color-border);
+  border-radius: 0px;
   transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .metric-tile:hover,
 .precision-metric-card:hover {
-  border-color: var(--border-strong);
-  background-color: var(--bg-hover);
+  border-color: var(--color-border-strong);
+  background-color: var(--color-surface-hover);
 }
 
 .metric-value {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
   line-height: 1.2;
 }
 
 .metric-label {
+  font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.06em;
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
   text-transform: uppercase;
   margin-top: 2px;
 }
@@ -2009,21 +2016,23 @@
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 36px;
-  background-color: var(--color-impact);
-  color: var(--color-text-inverse);
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  font-weight: 600;
+  height: 34px;
+  background-color: var(--color-button-bg);
+  color: var(--color-button-text);
+  border-radius: 0px;
+  font-size: 13px;
+  font-weight: 400;
   cursor: pointer;
-  transition: background-color var(--transition-fast);
-  box-shadow: var(--shadow-xs);
+  transition: opacity var(--transition-fast), background-color var(--transition-fast);
+  box-shadow: none;
   border: none;
+  border-left: 3px solid var(--color-impact);
 }
 
 .impact-trace-btn:hover,
 .impact-cta-btn:hover {
-  background-color: var(--color-impact-hover);
+  background-color: var(--color-impact);
+  color: #FFFFFF;
 }
 
 .impact-trace-btn:disabled,
@@ -2957,10 +2966,10 @@
 .lang-bar-track,
 .distribution-bar-track {
   display: flex;
-  height: 10px;
-  border-radius: var(--radius-pill);
+  height: 6px;
+  border-radius: 0px;
   overflow: hidden;
-  background-color: var(--border-subtle);
+  background-color: var(--color-border);
 }
 
 .lang-bar-fill,
@@ -2987,7 +2996,7 @@
 .legend-swatch {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: 0px;
   flex-shrink: 0;
 }
 
@@ -3018,30 +3027,38 @@
 .hubs-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  border: 1px solid var(--color-border);
+  font-size: 12px;
 }
 
 .drawer-table th,
 .hubs-table th {
   text-align: left;
+  font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
   text-transform: uppercase;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
   position: sticky;
   top: 0;
-  background-color: var(--bg-subtle);
+  background-color: var(--color-app);
   z-index: 2;
 }
 
 .drawer-table td,
 .hubs-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-primary);
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text-primary);
+}
+
+.cell-rank {
+  color: var(--color-text-secondary);
+  width: 30px;
+  font-size: 11px;
 }
 
 .hub-row-clickable {
@@ -3292,7 +3309,7 @@
 }
 
 /* ==========================================================================
-   7. RAYCAST COMMAND PALETTE (Soft Precision Floating Modal)
+   7. COMMAND PALETTE (Editorial Floating Modal)
    ========================================================================== */
 
 .palette-backdrop {
@@ -3301,27 +3318,27 @@
   left: 0;
   width: 100vw;
   height: 100vh;
-  background-color: var(--bg-overlay);
-  backdrop-filter: blur(6px);
+  background-color: var(--color-overlay);
+  backdrop-filter: blur(4px);
   z-index: 1000;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 12vh;
-  animation: fadeIn 100ms ease-out;
+  animation: fadeIn 150ms var(--ease-standard);
 }
 
 .palette-container {
   width: 560px;
   max-width: min(560px, 92vw);
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-palette);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0px;
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: scaleUp 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: scaleUp 150ms var(--ease-out-expo);
 }
 
 [cmdk-root] {
@@ -3430,8 +3447,9 @@
 }
 
 [cmdk-item][data-selected="true"] {
-  background-color: var(--color-accent-subtle);
+  background-color: var(--color-accent-soft);
   color: var(--color-accent);
+  border-left: 2px solid var(--color-accent);
 }
 
 [cmdk-item][data-selected="true"] .palette-item-title {
@@ -3439,9 +3457,9 @@
 }
 
 [cmdk-item][data-selected="true"] .palette-item-icon {
-  background-color: var(--color-text-inverse);
+  background-color: var(--color-panel);
   color: var(--color-accent);
-  box-shadow: 0 1px 3px rgba(82, 107, 232, 0.15);
+  border: 1px solid var(--color-accent-border);
 }
 
 .palette-item-icon {

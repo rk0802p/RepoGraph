@@ -59,28 +59,28 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
       const ext = file.extension.toLowerCase();
       let key = ext;
       let label = ext.toUpperCase().replace(".", "");
-      let color = "#737B8C";
+      let color = "var(--color-text-secondary)";
 
       if (ext.startsWith(".ts")) {
         key = "ts";
         label = "TypeScript";
-        color = "#526BE8";
+        color = "var(--color-accent)";
       } else if (ext.startsWith(".js")) {
         key = "js";
         label = "JavaScript";
-        color = "#D99037";
+        color = "var(--color-warning)";
       } else if (ext === ".json") {
         key = "json";
         label = "JSON";
-        color = "#929AA8";
+        color = "var(--color-text-muted)";
       } else if (ext === ".md") {
         key = "md";
         label = "Markdown";
-        color = "#269B79";
+        color = "var(--color-success)";
       } else if (ext === ".css") {
         key = "css";
         label = "CSS";
-        color = "#8973D5";
+        color = "var(--color-purple)";
       }
 
       if (!counts[key]) {
@@ -285,6 +285,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                   <table className="drawer-table font-mono">
                     <thead>
                       <tr>
+                        <th>#</th>
                         <th>File Name</th>
                         <th>Path</th>
                         <th>In</th>
@@ -294,12 +295,13 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {topHubs.map((hub) => (
+                      {topHubs.map((hub, idx) => (
                         <tr
                           key={hub.file.path}
                           className={`hub-row-clickable ${hub.file.path === selectedFile?.path ? "active-row" : ""}`}
                           onClick={() => onSelectFile(hub.file)}
                         >
+                          <td className="cell-rank">{String(idx + 1).padStart(2, "0")}</td>
                           <td className="font-medium">{getFileName(hub.file.path)}</td>
                           <td className="cell-path">{hub.file.path}</td>
                           <td className="cell-num">{hub.inDegree}</td>

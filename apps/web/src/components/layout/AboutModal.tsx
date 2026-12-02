@@ -66,10 +66,10 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
             <div className="pillar-card">
               <div className="pillar-header">
                 <Sparkles size={15} className="text-blue" />
-                <span className="pillar-title">Precision Light Design System</span>
+                <span className="pillar-title">Editorial Precision Design</span>
               </div>
               <p className="pillar-desc">
-                Cool neutral surfaces (<code>#F7F8FA</code>), crisp borders (<code>#E5E7EB</code>), electric blue accents (<code>#4563EB</code>), and Geist typography.
+                Warm stone surfaces (<code>#F7F6F5</code>), hairline dividers, electric cobalt accents (<code>#2200FF</code>), and Geist + Newsreader typography.
               </p>
             </div>
           </div>
@@ -84,7 +84,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ onClose }) => {
                 <div className="keys">
                   <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>
                 </div>
-                <span className="label">Open Raycast Command Palette</span>
+                <span className="label">Open Command Palette</span>
               </div>
               <div className="shortcut-item">
                 <div className="keys">

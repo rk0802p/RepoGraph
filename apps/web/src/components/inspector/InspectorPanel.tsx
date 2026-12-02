@@ -446,7 +446,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             <div className="inspector-section">
-              <span className="section-label">FILE SPECIFICATIONS</span>
+              <span className="section-label"><span className="section-index font-mono">01</span> FILE SPECIFICATIONS</span>
               <div className="property-table">
                 <div className="property-row">
                   <span className="prop-name">Extension</span>
@@ -791,27 +791,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {savedReports.length > 0 && (
               <div className="saved-reports-section">
-                <span className="section-label">SAVED REPORTS ({savedReports.length})</span>
+                <span className="section-label"><span className="section-index font-mono">02</span> SAVED REPORTS ({savedReports.length})</span>
                 <ul className="saved-reports-list">
-                  {savedReports.slice(0, 5).map((sr) => (
-                    <li key={sr.id} className="saved-report-item font-mono">
-                      <div className="saved-report-meta">
-                        <span className="saved-report-file">{getFileName(sr.report.changedFile)}</span>
-                        <span className="saved-report-sub">
-                          {sr.report.totalImpactedFiles} affected
-                        </span>
-                      </div>
-                      {onLoadSavedReport && (
-                        <button
-                          type="button"
-                          className="jump-btn font-mono"
-                          onClick={() => onLoadSavedReport(sr.report)}
-                        >
-                          Load
-                        </button>
-                      )}
-                    </li>
-                  ))}
+                  {savedReports.slice(0, 5).map((sr) => {
+                    const d = sr.createdAt ? new Date(sr.createdAt) : null;
+                    const dateStr = d && !Number.isNaN(d.getTime())
+                      ? `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`
+                      : null;
+                    return (
+                      <li key={sr.id} className="saved-report-item font-mono">
+                        <div className="saved-report-meta">
+                          <span className="saved-report-file">{getFileName(sr.report.changedFile)}</span>
+                          <span className="saved-report-sub">
+                            {dateStr ? `${dateStr} · ` : ""}{sr.report.totalImpactedFiles} affected
+                          </span>
+                        </div>
+                        {onLoadSavedReport && (
+                          <button
+                            type="button"
+                            className="jump-btn font-mono"
+                            onClick={() => onLoadSavedReport(sr.report)}
+                          >
+                            Load
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
