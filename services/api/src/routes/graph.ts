@@ -30,11 +30,14 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
 
     const allSymbols: IndexedSymbol[] = [];
     const allEdges: GraphEdge[] = [];
+    const symbolsByFileAndName = new Map<string, Map<string, IndexedSymbol>>();
 
     // Map analyzed files and AST symbols to IndexedSymbol models
     for (const file of analysis.files) {
       const isTest = isTestFile(file.path);
       const fileSymbolId = `file:${file.path}`;
+      const fileSymMap = new Map<string, IndexedSymbol>();
+      symbolsByFileAndName.set(file.path, fileSymMap);
 
       const fileEndLine =
         file.lineCount ??
@@ -53,7 +56,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
 
       for (const sym of file.symbols) {
         const symId = `sym:${file.path}:${sym.name}:${sym.kind}:${sym.startLine}`;
-        allSymbols.push({
+        const indexedSym: IndexedSymbol = {
           id: symId,
           fileId: file.path,
           revisionId: 'HEAD',
@@ -69,7 +72,11 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
           signature: `${sym.kind} ${sym.name}`,
           isExported: sym.isExported ?? false,
           parentSymbolId: fileSymbolId,
-        });
+        };
+        allSymbols.push(indexedSym);
+        if (!fileSymMap.has(sym.name)) {
+          fileSymMap.set(sym.name, indexedSym);
+        }
 
         // Edge between file and its declared symbol
         allEdges.push({
@@ -80,6 +87,60 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
           relationType: 'DEFINES',
           resolutionMethod: 'ast_syntax',
           confidence: 'observed',
+        });
+      }
+    }
+
+    // Resolve symbol-level CALLS, EXTENDS, IMPLEMENTS edges
+    const seenSymbolEdges = new Set<string>();
+    for (const file of analysis.files) {
+      if (!file.references || file.references.length === 0) continue;
+      const sourceFileSyms = symbolsByFileAndName.get(file.path);
+      if (!sourceFileSyms) continue;
+
+      for (const ref of file.references) {
+        const sourceSym = sourceFileSyms.get(ref.sourceSymbol);
+        if (!sourceSym) continue;
+
+        let targetSym: IndexedSymbol | undefined = sourceFileSyms.get(ref.targetName);
+        if (!targetSym) {
+          for (const imp of file.resolvedImports) {
+            if (!imp.resolvedPath) continue;
+            if (
+              imp.importedNames &&
+              imp.importedNames.length > 0 &&
+              !imp.importedNames.includes(ref.targetName)
+            ) {
+              continue;
+            }
+            const candidate = symbolsByFileAndName.get(imp.resolvedPath)?.get(ref.targetName);
+            if (candidate && candidate.isExported) {
+              targetSym = candidate;
+              break;
+            }
+          }
+        }
+
+        if (!targetSym || targetSym.id === sourceSym.id) continue;
+        const edgeId = `edge:${ref.relationType.toLowerCase()}:${sourceSym.id}:${targetSym.id}`;
+        if (seenSymbolEdges.has(edgeId)) continue;
+        seenSymbolEdges.add(edgeId);
+
+        allEdges.push({
+          id: edgeId,
+          revisionId: 'HEAD',
+          sourceId: sourceSym.id,
+          targetId: targetSym.id,
+          relationType: ref.relationType,
+          resolutionMethod: 'ast_syntax',
+          confidence: 'observed',
+          sourceSpan: {
+            startLine: ref.line,
+            startColumn: 0,
+            endLine: ref.line,
+            endColumn: 0,
+          },
+          rationale: `${ref.sourceSymbol} ${ref.relationType.toLowerCase()} ${ref.targetName} at line ${ref.line}`,
         });
       }
     }

@@ -329,6 +329,14 @@ export interface CodeImport {
   isReExport?: boolean;
   isDynamic?: boolean;
   isTypeOnly?: boolean;
+  importedNames?: string[];
+}
+
+export interface SymbolReference {
+  sourceSymbol: string;
+  targetName: string;
+  relationType: 'CALLS' | 'EXTENDS' | 'IMPLEMENTS';
+  line: number;
 }
 
 export interface ResolvedImport extends CodeImport {
@@ -348,8 +356,10 @@ export interface AnalyzedFile {
   language: string;
   extension: string;
   lineCount?: number;
+  contentHash?: string;
   symbols: CodeSymbol[];
   imports: CodeImport[];
+  references?: SymbolReference[];
   resolvedImports: ResolvedImport[];
   dependencies: string[];
   parseError?: string;

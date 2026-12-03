@@ -17,6 +17,7 @@ import { analyzeMultiFileChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
 import { searchIndex } from '../services/searchIndex.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
+import { analyzeGraphDiagnostics } from '../services/graphDiagnostics.js';
 
 export const analysisRouter = Router();
 
@@ -319,5 +320,31 @@ analysisRouter.get('/:id/impact-reports', async (req: Request, res: Response) =>
   } catch (error) {
     console.error('Failed to list impact reports:', error);
     res.status(500).json({ error: 'Failed to list saved impact reports' });
+  }
+});
+
+/**
+ * GET /api/repositories/:id/diagnostics
+ * Returns circular dependency cycles, orphan/dead modules, and hub centrality metrics.
+ */
+analysisRouter.get('/:id/diagnostics', async (req: Request, res: Response) => {
+  try {
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const diagnostics = analyzeGraphDiagnostics(analysis.graph);
+
+    res.status(200).json({
+      repository: resolved.repository,
+      scanId: analysis.scanId,
+      ...diagnostics,
+    });
+  } catch (error) {
+    console.error('Graph diagnostics failed:', error);
+    res.status(500).json({ error: 'Failed to compute graph diagnostics' });
   }
 });

@@ -1,4 +1,12 @@
 import path from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type {
   ScanSnapshot,
   DependencyGraph,
@@ -39,22 +47,80 @@ function makeFingerprintKey(
   return `${normalizeRootKey(rootDirectory)}::${workingTreeFingerprint}`;
 }
 
+export interface AnalysisStoreOptions {
+  maxSnapshots?: number;
+  persistDir?: string;
+}
+
 class InMemoryAnalysisStore implements AnalysisStore {
   private records = new Map<string, StoredScanRecord>();
   private latestByRepo = new Map<string, string>();
   private byFingerprint = new Map<string, string>();
   private impactReports = new Map<string, SavedImpactReport[]>();
   private readonly maxSnapshots: number;
+  private readonly persistDir?: string;
 
-  constructor(maxSnapshots: number = DEFAULT_MAX_SNAPSHOTS) {
-    this.maxSnapshots = maxSnapshots;
+  constructor(options: number | AnalysisStoreOptions = DEFAULT_MAX_SNAPSHOTS) {
+    if (typeof options === "number") {
+      this.maxSnapshots = options;
+    } else {
+      this.maxSnapshots = options.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS;
+      this.persistDir = options.persistDir;
+    }
+
+    if (this.persistDir) {
+      this.loadFromDisk();
+    }
   }
 
-  /**
-   * Saves a new scan snapshot record with bounded LRU eviction.
-   */
-  public save(record: StoredScanRecord): void {
-    // Re-insert to refresh LRU recency
+  private loadFromDisk(): void {
+    if (!this.persistDir || !existsSync(this.persistDir)) {
+      return;
+    }
+
+    try {
+      const entries = readdirSync(this.persistDir);
+      const loadedRecords: StoredScanRecord[] = [];
+
+      for (const name of entries) {
+        if (name.startsWith("snapshot-") && name.endsWith(".json")) {
+          try {
+            const raw = readFileSync(path.join(this.persistDir, name), "utf8");
+            const parsed = JSON.parse(raw) as StoredScanRecord;
+            if (parsed && typeof parsed.scanId === "string") {
+              loadedRecords.push(parsed);
+            }
+          } catch {
+            // Ignore corrupt snapshot file
+          }
+        }
+      }
+
+      loadedRecords.sort((a, b) => a.indexedAt.localeCompare(b.indexedAt));
+      for (const rec of loadedRecords) {
+        this.indexRecord(rec);
+      }
+      this.evictIfNeeded();
+
+      const reportsPath = path.join(this.persistDir, "impact-reports.json");
+      if (existsSync(reportsPath)) {
+        const rawReports = readFileSync(reportsPath, "utf8");
+        const parsedReports = JSON.parse(rawReports) as Record<
+          string,
+          SavedImpactReport[]
+        >;
+        for (const [key, list] of Object.entries(parsedReports)) {
+          if (Array.isArray(list)) {
+            this.impactReports.set(key, list);
+          }
+        }
+      }
+    } catch {
+      // Ignore disk load failure
+    }
+  }
+
+  private indexRecord(record: StoredScanRecord): void {
     if (this.records.has(record.scanId)) {
       this.records.delete(record.scanId);
     }
@@ -66,7 +132,59 @@ class InMemoryAnalysisStore implements AnalysisStore {
       makeFingerprintKey(record.rootDirectory, record.workingTreeFingerprint),
       record.scanId
     );
+  }
 
+  private persistRecord(record: StoredScanRecord): void {
+    if (!this.persistDir) return;
+    try {
+      mkdirSync(this.persistDir, { recursive: true });
+      const safeId = record.scanId.replace(/[^A-Za-z0-9_.-]/g, "_");
+      writeFileSync(
+        path.join(this.persistDir, `snapshot-${safeId}.json`),
+        JSON.stringify(record),
+        "utf8"
+      );
+    } catch {
+      // Ignore write error
+    }
+  }
+
+  private removePersistedRecord(scanId: string): void {
+    if (!this.persistDir) return;
+    try {
+      const safeId = scanId.replace(/[^A-Za-z0-9_.-]/g, "_");
+      rmSync(path.join(this.persistDir, `snapshot-${safeId}.json`), {
+        force: true,
+      });
+    } catch {
+      // Ignore delete error
+    }
+  }
+
+  private persistImpactReports(): void {
+    if (!this.persistDir) return;
+    try {
+      mkdirSync(this.persistDir, { recursive: true });
+      const serialized: Record<string, SavedImpactReport[]> = {};
+      for (const [k, v] of this.impactReports.entries()) {
+        serialized[k] = v;
+      }
+      writeFileSync(
+        path.join(this.persistDir, "impact-reports.json"),
+        JSON.stringify(serialized),
+        "utf8"
+      );
+    } catch {
+      // Ignore write error
+    }
+  }
+
+  /**
+   * Saves a new scan snapshot record with bounded LRU eviction.
+   */
+  public save(record: StoredScanRecord): void {
+    this.indexRecord(record);
+    this.persistRecord(record);
     this.evictIfNeeded();
   }
 
@@ -76,6 +194,7 @@ class InMemoryAnalysisStore implements AnalysisStore {
       if (!oldestKey) break;
       const oldestRecord = this.records.get(oldestKey);
       this.records.delete(oldestKey);
+      this.removePersistedRecord(oldestKey);
 
       if (oldestRecord) {
         const fpKey = makeFingerprintKey(
@@ -155,6 +274,7 @@ class InMemoryAnalysisStore implements AnalysisStore {
     const key = report.repositoryId.toLowerCase();
     const existing = this.impactReports.get(key) ?? [];
     this.impactReports.set(key, [report, ...existing].slice(0, 50));
+    this.persistImpactReports();
   }
 
   public listImpactReports(repositoryId: string): SavedImpactReport[] {
@@ -165,11 +285,29 @@ class InMemoryAnalysisStore implements AnalysisStore {
    * Clears all snapshots and reports (useful for test resets).
    */
   public clear(): void {
+    for (const scanId of this.records.keys()) {
+      this.removePersistedRecord(scanId);
+    }
     this.records.clear();
     this.latestByRepo.clear();
     this.byFingerprint.clear();
     this.impactReports.clear();
+    if (this.persistDir) {
+      try {
+        rmSync(path.join(this.persistDir, "impact-reports.json"), { force: true });
+      } catch {
+        // Ignore delete error
+      }
+    }
   }
 }
 
-export const snapshotStore: AnalysisStore = new InMemoryAnalysisStore();
+export function createAnalysisStore(
+  options: AnalysisStoreOptions = {}
+): AnalysisStore {
+  return new InMemoryAnalysisStore(options);
+}
+
+export const snapshotStore: AnalysisStore = new InMemoryAnalysisStore({
+  persistDir: process.env.REPOGRAPH_CACHE_DIR?.trim() || undefined,
+});

@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config/index.js";
+import { loadRootIgnoreMatcher } from "./ignoreMatcher.js";
 
 export type SourceFile = {
   path: string;
@@ -19,6 +20,8 @@ const SUPPORTED_EXTENSIONS: Record<string, string> = {
   ".mts": "TypeScript",
   ".cts": "TypeScript",
   ".tsx": "TypeScript React",
+  ".py": "Python",
+  ".go": "Go",
 };
 
 const IGNORED_DIRECTORIES = new Set([
@@ -50,6 +53,7 @@ export async function scanRepository(
 ): Promise<SourceFile[]> {
   const root = path.resolve(rootDirectory);
   const results: SourceFile[] = [];
+  const ignoreMatcher = await loadRootIgnoreMatcher(root);
 
   const maxFiles = options.maxFiles ?? config.limits.maxFiles;
   const maxDepth = options.maxDepth ?? config.limits.maxDepth;
@@ -77,9 +81,13 @@ export async function scanRepository(
       }
 
       const absolutePath = path.join(currentDirectory, entry.name);
+      const relPosixPath = path.relative(root, absolutePath).split(path.sep).join("/");
 
       if (entry.isDirectory()) {
-        if (IGNORED_DIRECTORIES.has(entry.name)) {
+        if (
+          IGNORED_DIRECTORIES.has(entry.name) ||
+          ignoreMatcher.isIgnored(relPosixPath, true)
+        ) {
           continue;
         }
 
@@ -88,6 +96,10 @@ export async function scanRepository(
       }
 
       if (!entry.isFile()) {
+        continue;
+      }
+
+      if (ignoreMatcher.isIgnored(relPosixPath, false)) {
         continue;
       }
 
@@ -108,7 +120,7 @@ export async function scanRepository(
       }
 
       results.push({
-        path: path.relative(root, absolutePath).split(path.sep).join("/"),
+        path: relPosixPath,
         language,
         extension,
       });

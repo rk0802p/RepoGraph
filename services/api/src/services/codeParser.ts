@@ -1,15 +1,20 @@
 import { createRequire } from "node:module";
 import type Parser from "tree-sitter";
 import ts from "typescript";
-import type { CodeSymbol, CodeImport } from "@repograph/shared-types";
+import type { CodeSymbol, CodeImport, SymbolReference } from "@repograph/shared-types";
+import {
+  createPythonParserAdapter,
+  createGoParserAdapter,
+} from "./parsers/pythonGoAdapters.js";
 
 const require = createRequire(import.meta.url);
 
-export type { CodeSymbol, CodeImport };
+export type { CodeSymbol, CodeImport, SymbolReference };
 
 export type ParsedCode = {
   symbols: CodeSymbol[];
   imports: CodeImport[];
+  references?: SymbolReference[];
   parseError?: string;
 };
 
@@ -306,6 +311,144 @@ function isTypeOnlyStatement(node: Parser.SyntaxNode): boolean {
   return /^(import|export)\s+type\b/.test(node.text.trimStart());
 }
 
+function findEnclosingSymbolName(
+  line: number,
+  symbols: CodeSymbol[]
+): string | null {
+  let best: CodeSymbol | null = null;
+  for (const sym of symbols) {
+    if (line >= sym.startLine && line <= sym.endLine) {
+      if (
+        !best ||
+        sym.endLine - sym.startLine <= best.endLine - best.startLine
+      ) {
+        best = sym;
+      }
+    }
+  }
+  return best?.name ?? null;
+}
+
+function extractTreeSitterImportedNames(node: Parser.SyntaxNode): string[] {
+  const names: string[] = [];
+  const clause = node.namedChildren.find((c) => c.type === "import_clause");
+  if (!clause) return names;
+
+  for (const child of clause.namedChildren) {
+    if (child.type === "identifier") {
+      names.push(child.text, "default");
+    } else if (child.type === "named_imports") {
+      for (const spec of child.namedChildren) {
+        if (spec.type === "import_specifier") {
+          const orig = spec.childForFieldName("name") ?? spec.namedChildren[0];
+          const alias = spec.childForFieldName("alias");
+          if (orig) names.push(orig.text);
+          if (alias) names.push(alias.text);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+function extractReferences(
+  root: Parser.SyntaxNode,
+  symbols: CodeSymbol[]
+): SymbolReference[] {
+  const refs: SymbolReference[] = [];
+  const seen = new Set<string>();
+
+  const addRef = (
+    sourceSymbol: string,
+    targetName: string,
+    relationType: SymbolReference["relationType"],
+    line: number
+  ) => {
+    if (!targetName || targetName === sourceSymbol) return;
+    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ sourceSymbol, targetName, relationType, line });
+  };
+
+  function visit(node: Parser.SyntaxNode): void {
+    const line = node.startPosition.row + 1;
+
+    if (node.type === "call_expression") {
+      const fn = node.childForFieldName("function") ?? node.namedChildren[0];
+      if (fn && fn.type !== "import") {
+        let targetName: string | null = null;
+        if (fn.type === "identifier") {
+          targetName = fn.text;
+        } else if (fn.type === "member_expression") {
+          const prop = fn.childForFieldName("property");
+          if (prop) targetName = prop.text;
+        }
+        if (targetName && targetName !== "require") {
+          const sourceSymbol = findEnclosingSymbolName(line, symbols);
+          if (sourceSymbol) {
+            addRef(sourceSymbol, targetName, "CALLS", line);
+          }
+        }
+      }
+    } else if (
+      node.type === "class_declaration" ||
+      node.type === "class" ||
+      node.type === "interface_declaration"
+    ) {
+      const nameNode =
+        node.childForFieldName("name") ??
+        node.namedChildren.find(
+          (c) => c.type === "identifier" || c.type === "type_identifier"
+        );
+      if (nameNode) {
+        const sourceSymbol = nameNode.text;
+        for (const child of node.namedChildren) {
+          if (
+            child.type === "class_heritage" ||
+            child.type === "extends_clause" ||
+            child.type === "extends_type_clause" ||
+            child.type === "implements_clause"
+          ) {
+            const clauses =
+              child.type === "class_heritage" ? child.namedChildren : [child];
+            for (const clause of clauses) {
+              const relType: SymbolReference["relationType"] =
+                clause.type === "implements_clause" ? "IMPLEMENTS" : "EXTENDS";
+              for (const typeNode of clause.namedChildren) {
+                const ident =
+                  typeNode.type === "identifier" ||
+                  typeNode.type === "type_identifier"
+                    ? typeNode.text
+                    : typeNode.namedChildren.find(
+                        (c) =>
+                          c.type === "identifier" ||
+                          c.type === "type_identifier"
+                      )?.text;
+                if (ident) {
+                  addRef(
+                    sourceSymbol,
+                    ident,
+                    relType,
+                    clause.startPosition.row + 1
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const child of node.namedChildren) {
+      visit(child);
+    }
+  }
+
+  visit(root);
+  return refs;
+}
+
 function extractImports(root: Parser.SyntaxNode): CodeImport[] {
   const imports: CodeImport[] = [];
 
@@ -325,6 +468,12 @@ function extractImports(root: Parser.SyntaxNode): CodeImport[] {
         }
         if (isTypeOnlyStatement(node)) {
           entry.isTypeOnly = true;
+        }
+        if (node.type === "import_statement") {
+          const importedNames = extractTreeSitterImportedNames(node);
+          if (importedNames.length > 0) {
+            entry.importedNames = importedNames;
+          }
         }
         imports.push(entry);
       }
@@ -545,6 +694,24 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
         if (node.importClause?.isTypeOnly) {
           entry.isTypeOnly = true;
         }
+        if (node.importClause) {
+          const importedNames: string[] = [];
+          if (node.importClause.name) {
+            importedNames.push(node.importClause.name.text, "default");
+          }
+          if (
+            node.importClause.namedBindings &&
+            ts.isNamedImports(node.importClause.namedBindings)
+          ) {
+            for (const el of node.importClause.namedBindings.elements) {
+              importedNames.push(el.name.text);
+              if (el.propertyName) importedNames.push(el.propertyName.text);
+            }
+          }
+          if (importedNames.length > 0) {
+            entry.importedNames = importedNames;
+          }
+        }
         imports.push(entry);
       }
     } else if (ts.isExportDeclaration(node)) {
@@ -583,6 +750,69 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
   return imports;
 }
 
+function extractTsReferences(
+  sourceFile: ts.SourceFile,
+  symbols: CodeSymbol[]
+): SymbolReference[] {
+  const refs: SymbolReference[] = [];
+  const seen = new Set<string>();
+
+  const addRef = (
+    sourceSymbol: string,
+    targetName: string,
+    relationType: SymbolReference["relationType"],
+    line: number
+  ) => {
+    if (!targetName || targetName === sourceSymbol) return;
+    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ sourceSymbol, targetName, relationType, line });
+  };
+
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node)) {
+      const line = getTsLineRange(sourceFile, node).startLine;
+      let targetName: string | null = null;
+      if (ts.isIdentifier(node.expression)) {
+        targetName = node.expression.text;
+      } else if (ts.isPropertyAccessExpression(node.expression)) {
+        targetName = node.expression.name.text;
+      }
+      if (targetName && targetName !== "require") {
+        const sourceSymbol = findEnclosingSymbolName(line, symbols);
+        if (sourceSymbol) {
+          addRef(sourceSymbol, targetName, "CALLS", line);
+        }
+      }
+    } else if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node)) {
+      const sourceSymbol = node.name?.text;
+      if (sourceSymbol && node.heritageClauses) {
+        for (const clause of node.heritageClauses) {
+          const relType: SymbolReference["relationType"] =
+            clause.token === ts.SyntaxKind.ImplementsKeyword
+              ? "IMPLEMENTS"
+              : "EXTENDS";
+          for (const typeNode of clause.types) {
+            if (ts.isIdentifier(typeNode.expression)) {
+              addRef(
+                sourceSymbol,
+                typeNode.expression.text,
+                relType,
+                getTsLineRange(sourceFile, clause).startLine
+              );
+            }
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return refs;
+}
+
 export function createTypeScriptCompilerAdapter(
   id = "typescript-compiler",
   extensions: readonly string[] = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"],
@@ -610,6 +840,7 @@ export function createTypeScriptCompilerAdapter(
       );
       const symbols = extractTsSymbols(sourceFile);
       const imports = extractTsImports(sourceFile);
+      const references = extractTsReferences(sourceFile, symbols);
 
       const parseDiagnostics = (
         sourceFile as ts.SourceFile & { parseDiagnostics?: ts.DiagnosticWithLocation[] }
@@ -618,11 +849,12 @@ export function createTypeScriptCompilerAdapter(
         return {
           symbols,
           imports,
+          references,
           parseError: "Syntax error detected during AST parsing",
         };
       }
 
-      return { symbols, imports };
+      return { symbols, imports, references };
     },
   };
 }
@@ -644,16 +876,18 @@ function createTreeSitterJsTsAdapter(
       const root = tree.rootNode;
       const symbols = extractSymbols(root);
       const imports = extractImports(root);
+      const references = extractReferences(root, symbols);
 
       if (root.hasError) {
         return {
           symbols,
           imports,
+          references,
           parseError: "Syntax error detected during AST parsing",
         };
       }
 
-      return { symbols, imports };
+      return { symbols, imports, references };
     },
   };
 }
@@ -718,6 +952,9 @@ if (!registeredTreeSitter) {
     createTypeScriptCompilerAdapter("tsx", [".tsx"], ts.ScriptKind.TSX)
   );
 }
+
+parserRegistry.register(createPythonParserAdapter());
+parserRegistry.register(createGoParserAdapter());
 
 export function parseCode(source: string, extension: string): ParsedCode {
   return parserRegistry.parse(source, extension);

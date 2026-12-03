@@ -108,9 +108,9 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       const graphRes1 = await fetch(`${baseUrl}/api/repositories/${encodeURIComponent(repoRelPath)}/graph`);
       assert.equal(graphRes1.status, 200);
       const graphBody1 = (await graphRes1.json()) as { nodes: unknown[]; edges: unknown[] };
-      // 2 files + 2 exported functions = 4 graph nodes; 2 DEFINES + 1 IMPORTS = 3 edges
+      // 2 files + 2 exported functions = 4 graph nodes; 2 DEFINES + 1 IMPORTS + 1 CALLS = 4 edges
       assert.equal(graphBody1.nodes.length, 4);
-      assert.equal(graphBody1.edges.length, 3);
+      assert.equal(graphBody1.edges.length, 4);
       assert.equal(snapshotStore.list(repoRelPath).length, 1);
 
       // 2. Subsequent GET /:id/search reuses cached snapshot (still 1 snapshot)

@@ -398,6 +398,51 @@ function resolveWorkspaceSubpath(
   return null;
 }
 
+function resolvePythonImport(
+  importingFilePath: string,
+  specifier: string,
+  filesByPath: Set<string>
+): string | null {
+  const leadingDotsMatch = specifier.match(/^(\.+)(.*)$/);
+  let baseDir = "";
+  let modulePart = specifier;
+
+  if (leadingDotsMatch) {
+    const dots = leadingDotsMatch[1].length;
+    modulePart = leadingDotsMatch[2];
+    baseDir = path.posix.dirname(normalizePath(importingFilePath));
+    if (baseDir === ".") baseDir = "";
+    for (let i = 1; i < dots; i += 1) {
+      const parent = path.posix.dirname(baseDir);
+      baseDir = parent === "." ? "" : parent;
+    }
+  }
+
+  const relModulePath = modulePart ? modulePart.replace(/\./g, "/") : "";
+  const candidateBase = normalizePath(
+    baseDir
+      ? relModulePath
+        ? path.posix.join(baseDir, relModulePath)
+        : baseDir
+      : relModulePath
+  );
+
+  if (!candidateBase) {
+    return null;
+  }
+
+  for (const cand of [
+    `${candidateBase}.py`,
+    path.posix.join(candidateBase, "__init__.py"),
+  ]) {
+    if (filesByPath.has(cand)) {
+      return cand;
+    }
+  }
+
+  return null;
+}
+
 export function resolveImports(
   importingFile: SourceFile,
   imports: CodeImport[],
@@ -419,6 +464,30 @@ export function resolveImports(
       : null;
 
   return imports.map((item) => {
+    // 0. Python module & relative imports (.py)
+    if (importingFile.extension === ".py") {
+      const pyResolved = resolvePythonImport(importingFile.path, item.source, filesByPath);
+      if (pyResolved) {
+        return {
+          ...item,
+          resolvedPath: pyResolved,
+          resolutionMethod: "ast_relative",
+        };
+      }
+      if (item.source.startsWith(".")) {
+        return {
+          ...item,
+          resolvedPath: null,
+          resolutionMethod: "unresolved",
+        };
+      }
+      return {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "external_package",
+      };
+    }
+
     // 1. Relative imports
     if (item.source.startsWith(".")) {
       const basePath = normalizePath(

@@ -34,6 +34,7 @@ import {
 } from "./workspaceResolver.js";
 import { snapshotStore } from "./snapshotStore.js";
 import { searchIndex } from "./searchIndex.js";
+import { fileParseCache } from "./fileParseCache.js";
 
 export interface AnalyzeOptions {
   repositoryId?: string;
@@ -129,7 +130,24 @@ export async function analyzeRepository(
       }
 
       rawContentsByPath.set(file.path, source);
-      const parsed = parseCode(source, file.extension);
+      const contentHash = crypto.createHash("sha256").update(source).digest("hex").slice(0, 16);
+      const cachedParse = fileParseCache.get(file.path, file.extension, contentHash);
+
+      let parsed: ParsedCode;
+      let lineCount: number;
+      if (cachedParse) {
+        parsed = cachedParse.parsed;
+        lineCount = cachedParse.lineCount;
+      } else {
+        parsed = parseCode(source, file.extension);
+        lineCount = source.length === 0 ? 0 : source.split(/\r?\n/).length;
+        fileParseCache.set(file.path, file.extension, {
+          contentHash,
+          lineCount,
+          parsed,
+        });
+      }
+
       if (parsed.parseError) {
         parseErrors += 1;
       }
@@ -137,7 +155,8 @@ export async function analyzeRepository(
 
       return {
         ...file,
-        lineCount: source.length === 0 ? 0 : source.split(/\r?\n/).length,
+        contentHash,
+        lineCount,
         ...parsed,
       };
     }
