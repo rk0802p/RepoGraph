@@ -18,6 +18,7 @@ import { snapshotStore } from '../services/snapshotStore.js';
 import { searchIndex } from '../services/searchIndex.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { analyzeGraphDiagnostics } from '../services/graphDiagnostics.js';
+import { buildAgentContextPack } from '../services/contextPack.js';
 
 export const analysisRouter = Router();
 
@@ -346,5 +347,32 @@ analysisRouter.get('/:id/diagnostics', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Graph diagnostics failed:', error);
     res.status(500).json({ error: 'Failed to compute graph diagnostics' });
+  }
+});
+
+/**
+ * POST /api/repositories/:id/context
+ * Returns a token-budgeted, citation-grounded context pack for AI coding agents.
+ */
+analysisRouter.post('/:id/context', analysisLimiter, async (req: Request, res: Response) => {
+  try {
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
+    if ('error' in resolved) {
+      res.status(resolved.status).json({ error: resolved.error });
+      return;
+    }
+
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const { filePath, query, tokenBudget } = (req.body ?? {}) as {
+      filePath?: string;
+      query?: string;
+      tokenBudget?: number;
+    };
+
+    const pack = buildAgentContextPack(analysis, { filePath, query, tokenBudget });
+    res.status(200).json(pack);
+  } catch (error) {
+    console.error('Context pack generation failed:', error);
+    res.status(500).json({ error: 'Failed to generate agent context pack' });
   }
 });

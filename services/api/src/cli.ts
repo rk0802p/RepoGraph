@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { getOrAnalyzeRepository, type RepositoryAnalysis } from './services/repositoryAnalyzer.js';
+import { analyzeMultiFileChangeImpact, type ChangeImpactReport } from './services/impactAnalyzer.js';
+import { analyzeGraphDiagnostics, type GraphDiagnosticsReport } from './services/graphDiagnostics.js';
+import { resolveRepository } from './services/workspaceResolver.js';
+import { startMcpStdioServer } from './mcp.js';
+
+export type OutputFormat = 'json' | 'markdown' | 'sarif';
+
+export interface CliResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+function parseFlag(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx !== -1 && idx + 1 < args.length) {
+    return args[idx + 1];
+  }
+  const eqPrefix = `${flag}=`;
+  const eqArg = args.find((a) => a.startsWith(eqPrefix));
+  return eqArg ? eqArg.slice(eqPrefix.length) : undefined;
+}
+
+function stripFlags(args: string[]): string[] {
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--format' || arg === '-f') {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--')) continue;
+    positional.push(arg);
+  }
+  return positional;
+}
+
+export function formatImpactAsSarif(report: ChangeImpactReport): Record<string, unknown> {
+  return {
+    $schema: 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'RepoGraph',
+            informationUri: 'https://github.com/rk0802p/RepoGraph',
+            rules: [
+              {
+                id: 'REPOGRAPH_IMPACT',
+                name: 'ChangeImpactDependent',
+                shortDescription: { text: 'Downstream file impacted by source change' },
+              },
+            ],
+          },
+        },
+        results: report.impactedFiles.map((f) => ({
+          ruleId: 'REPOGRAPH_IMPACT',
+          level: f.relationship === 'direct' && !f.isTypeOnly ? 'warning' : 'note',
+          message: {
+            text: `Impacted (${f.relationship}, distance ${f.distance}${f.isTypeOnly ? ', type-only' : ''}) via ${f.dependencyChain.join(' -> ')}`,
+          },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.path },
+                region: { startLine: Math.max(1, f.importLine || 1) },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+}
+
+function formatAnalysisMarkdown(analysis: RepositoryAnalysis): string {
+  const langs = Object.entries(analysis.summary.languages)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(', ');
+  return [
+    `# RepoGraph Analysis: ${analysis.repository}`,
+    '',
+    `- **Scan ID:** \`${analysis.scanId}\``,
+    `- **Files:** ${analysis.summary.totalFiles}`,
+    `- **Symbols:** ${analysis.summary.totalSymbols}`,
+    `- **Edges:** ${analysis.summary.totalEdges} (cross-package: ${analysis.summary.crossPackageEdges})`,
+    `- **Parse Errors:** ${analysis.summary.parseErrors}`,
+    `- **Languages:** ${langs || 'none'}`,
+  ].join('\n');
+}
+
+function formatImpactMarkdown(report: ChangeImpactReport): string {
+  const lines = [
+    `# Change-Impact Report: \`${report.changedFile}\``,
+    '',
+    `- **Total Impacted:** ${report.totalImpactedFiles} (direct: ${report.directDependents}, transitive: ${report.transitiveDependents})`,
+    '',
+    '| File | Relationship | Distance | Import Line | Type-Only |',
+    '| :--- | :--- | :---: | :---: | :---: |',
+  ];
+  for (const f of report.impactedFiles) {
+    lines.push(
+      `| \`${f.path}\` | ${f.relationship} | ${f.distance} | ${f.importLine} | ${f.isTypeOnly ? 'yes' : 'no'} |`
+    );
+  }
+  return lines.join('\n');
+}
+
+function formatDiagnosticsMarkdown(diag: GraphDiagnosticsReport): string {
+  const lines = [
+    `# Graph Diagnostics`,
+    '',
+    `- **Nodes:** ${diag.totalNodes}`,
+    `- **Edges:** ${diag.totalEdges}`,
+    `- **Circular Dependency Cycles:** ${diag.circularDependencies.length}`,
+    `- **Orphan Modules:** ${diag.orphanModules.length}`,
+    '',
+    '## Top Hubs',
+    '| File | In | Out | Total |',
+    '| :--- | :---: | :---: | :---: |',
+  ];
+  for (const hub of diag.topHubs) {
+    lines.push(`| \`${hub.path}\` | ${hub.inDegree} | ${hub.outDegree} | ${hub.totalDegree} |`);
+  }
+  return lines.join('\n');
+}
+
+export async function runCli(argv: string[]): Promise<CliResult> {
+  const command = argv[0];
+  const rest = argv.slice(1);
+  const format = (parseFlag(rest, '--format') ?? parseFlag(rest, '-f') ?? 'json') as OutputFormat;
+  const positional = stripFlags(rest);
+
+  if (!command || command === '--help' || command === '-h') {
+    return {
+      exitCode: 0,
+      stdout: [
+        'RepoGraph CLI',
+        '',
+        'Usage:',
+        '  repograph analyze [path] [--format json|markdown]',
+        '  repograph impact <file> [repoPath] [--format json|markdown|sarif]',
+        '  repograph diagnostics [path] [--format json|markdown]',
+        '  repograph mcp [repoPath]',
+      ].join('\n'),
+      stderr: '',
+    };
+  }
+
+  if (command === 'mcp') {
+    const repoPath = positional[0] ?? '.';
+    await startMcpStdioServer(repoPath);
+    return { exitCode: 0, stdout: '', stderr: '' };
+  }
+
+  if (command === 'analyze') {
+    const target = positional[0] ?? '.';
+    const resolved = await resolveRepository(target);
+    if ('error' in resolved) {
+      return { exitCode: 1, stdout: '', stderr: resolved.error };
+    }
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const stdout =
+      format === 'markdown'
+        ? formatAnalysisMarkdown(analysis)
+        : JSON.stringify(analysis, null, 2);
+    return { exitCode: 0, stdout, stderr: '' };
+  }
+
+  if (command === 'impact') {
+    const changedFile = positional[0];
+    if (!changedFile) {
+      return { exitCode: 1, stdout: '', stderr: 'Usage: repograph impact <file> [repoPath]' };
+    }
+    const target = positional[1] ?? '.';
+    const resolved = await resolveRepository(target);
+    if ('error' in resolved) {
+      return { exitCode: 1, stdout: '', stderr: resolved.error };
+    }
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const impact = analyzeMultiFileChangeImpact(analysis.graph, [changedFile]);
+    if (!impact.success) {
+      return { exitCode: 1, stdout: '', stderr: impact.error };
+    }
+    const stdout =
+      format === 'sarif'
+        ? JSON.stringify(formatImpactAsSarif(impact.report), null, 2)
+        : format === 'markdown'
+          ? formatImpactMarkdown(impact.report)
+          : JSON.stringify(impact.report, null, 2);
+    return { exitCode: 0, stdout, stderr: '' };
+  }
+
+  if (command === 'diagnostics') {
+    const target = positional[0] ?? '.';
+    const resolved = await resolveRepository(target);
+    if ('error' in resolved) {
+      return { exitCode: 1, stdout: '', stderr: resolved.error };
+    }
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const diag = analyzeGraphDiagnostics(analysis.graph);
+    const stdout =
+      format === 'markdown'
+        ? formatDiagnosticsMarkdown(diag)
+        : JSON.stringify(diag, null, 2);
+    return { exitCode: 0, stdout, stderr: '' };
+  }
+
+  return {
+    exitCode: 1,
+    stdout: '',
+    stderr: `Unknown command "${command}". Run "repograph --help" for usage.`,
+  };
+}
+
+const isMain =
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMain) {
+  runCli(process.argv.slice(2))
+    .then((result) => {
+      if (result.stdout) process.stdout.write(result.stdout + '\n');
+      if (result.stderr) process.stderr.write(result.stderr + '\n');
+      process.exit(result.exitCode);
+    })
+    .catch((err: unknown) => {
+      process.stderr.write((err instanceof Error ? err.message : String(err)) + '\n');
+      process.exit(1);
+    });
+}

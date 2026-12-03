@@ -4,6 +4,9 @@
   "description": "RepoGraph REST API Service",
   "type": "module",
   "main": "dist/index.js",
+  "bin": {
+    "repograph": "./dist/cli.js"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",

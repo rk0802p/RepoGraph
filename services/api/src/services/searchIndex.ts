@@ -15,10 +15,22 @@ interface IndexedFileEntry {
   }>;
 }
 
+interface StoredSearchIndex {
+  entries: IndexedFileEntry[];
+  tokenPostings: Map<string, Set<number>>;
+}
+
+function tokenizeForIndex(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((t) => t.length >= 2);
+}
+
 const DEFAULT_MAX_INDEXES = 20;
 
 class InMemorySearchIndexStore {
-  private readonly indexes = new Map<string, IndexedFileEntry[]>();
+  private readonly indexes = new Map<string, StoredSearchIndex>();
   private readonly maxIndexes: number;
 
   constructor(maxIndexes: number = DEFAULT_MAX_INDEXES) {
@@ -37,17 +49,41 @@ class InMemorySearchIndexStore {
       this.indexes.delete(scanId);
     }
 
-    const entries: IndexedFileEntry[] = files.map((file) => ({
-      path: file.path,
-      contentLower: file.content.toLowerCase(),
-      lines: file.content.split(/\r?\n/),
-      symbols: file.symbols.map((symbol) => ({
-        symbol,
-        nameLower: symbol.name.toLowerCase(),
-      })),
-    }));
+    const tokenPostings = new Map<string, Set<number>>();
+    const entries: IndexedFileEntry[] = files.map((file, idx) => {
+      const contentLower = file.content.toLowerCase();
+      const entry: IndexedFileEntry = {
+        path: file.path,
+        contentLower,
+        lines: file.content.split(/\r?\n/),
+        symbols: file.symbols.map((symbol) => ({
+          symbol,
+          nameLower: symbol.name.toLowerCase(),
+        })),
+      };
 
-    this.indexes.set(scanId, entries);
+      const tokens = new Set<string>([
+        ...tokenizeForIndex(file.path),
+        ...tokenizeForIndex(contentLower),
+      ]);
+      for (const sym of file.symbols) {
+        for (const tok of tokenizeForIndex(sym.name)) {
+          tokens.add(tok);
+        }
+      }
+      for (const tok of tokens) {
+        let posting = tokenPostings.get(tok);
+        if (!posting) {
+          posting = new Set<number>();
+          tokenPostings.set(tok, posting);
+        }
+        posting.add(idx);
+      }
+
+      return entry;
+    });
+
+    this.indexes.set(scanId, { entries, tokenPostings });
 
     while (this.indexes.size > this.maxIndexes) {
       const oldestKey = this.indexes.keys().next().value;
@@ -56,24 +92,52 @@ class InMemorySearchIndexStore {
     }
   }
 
+  private getCandidateEntries(
+    stored: StoredSearchIndex,
+    queryTokens: string[]
+  ): IndexedFileEntry[] {
+    if (queryTokens.length === 0) {
+      return stored.entries;
+    }
+    const candidateIndices = new Set<number>();
+    for (const tok of queryTokens) {
+      const exact = stored.tokenPostings.get(tok);
+      if (exact) {
+        for (const idx of exact) candidateIndices.add(idx);
+      }
+      // Also match prefix/substring tokens in the postings keys for partial identifier search
+      if (tok.length >= 3) {
+        for (const [key, posting] of stored.tokenPostings.entries()) {
+          if (key.includes(tok)) {
+            for (const idx of posting) candidateIndices.add(idx);
+          }
+        }
+      }
+    }
+    return Array.from(candidateIndices).map((idx) => stored.entries[idx]);
+  }
+
   public search(
     scanId: string,
     rawQuery: string,
     limit = 50
   ): { results: SearchResultItem[]; totalMatches: number } {
-    const entries = this.indexes.get(scanId);
-    if (!entries) {
+    const stored = this.indexes.get(scanId);
+    if (!stored) {
       return { results: [], totalMatches: 0 };
     }
 
     // Refresh LRU recency
     this.indexes.delete(scanId);
-    this.indexes.set(scanId, entries);
+    this.indexes.set(scanId, stored);
 
     const query = rawQuery.trim().toLowerCase();
+    const candidateEntries = query
+      ? this.getCandidateEntries(stored, tokenizeForIndex(query))
+      : stored.entries;
     const results: SearchResultItem[] = [];
 
-    for (const entry of entries) {
+    for (const entry of candidateEntries) {
       for (const { symbol: sym, nameLower } of entry.symbols) {
         let matchScore = 0;
         let matchReason = '';
@@ -152,15 +216,16 @@ class InMemorySearchIndexStore {
     scanId: string,
     keywordList: string[]
   ): { citations: AssistantCitation[]; matchedSymbols: string[] } {
-    const entries = this.indexes.get(scanId);
-    if (!entries) {
+    const stored = this.indexes.get(scanId);
+    if (!stored) {
       return { citations: [], matchedSymbols: [] };
     }
 
+    const candidateEntries = this.getCandidateEntries(stored, keywordList);
     const scoredCitations: Array<{ citation: AssistantCitation; score: number }> = [];
     const matchedSymbols: string[] = [];
 
-    for (const entry of entries) {
+    for (const entry of candidateEntries) {
       for (const { symbol: sym, nameLower } of entry.symbols) {
         let symScore = 0;
         for (const kw of keywordList) {

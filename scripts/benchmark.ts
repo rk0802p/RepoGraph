@@ -81,9 +81,14 @@ function generateSyntheticRepository(moduleCount: number, edgeDensity = 2.5): An
 }
 
 async function runBenchmark() {
-  console.log('\n================================================================');
-  console.log('📊 REPO GRAPH EMPIRICAL BENCHMARK & PERFORMANCE SUITE');
-  console.log('================================================================');
+  const jsonMode = process.argv.includes('--json');
+  const log = (...args: unknown[]) => {
+    if (!jsonMode) console.log(...args);
+  };
+
+  log('\n================================================================');
+  log('📊 REPO GRAPH EMPIRICAL BENCHMARK & PERFORMANCE SUITE');
+  log('================================================================');
 
   const repoRoot = path.resolve(process.cwd());
   const envInfo = {
@@ -431,6 +436,33 @@ async function runBenchmark() {
   console.log(`   - Net Heap Delta:       ${((memFinal.heapUsed - memInitial.heapUsed) / (1024 * 1024)).toFixed(2)} MB`);
   console.log(`   - Resident Set Size:    ${(memFinal.rss / (1024 * 1024)).toFixed(2)} MB`);
   console.log(`   - External C++ Buffers: ${(memFinal.external / (1024 * 1024)).toFixed(2)} MB\n`);
+
+  // Regression threshold assertions
+  assert.ok(avgParseDurationMs < 10_000, `Mean parse batch latency (${avgParseDurationMs.toFixed(1)}ms) exceeded 10000ms budget`);
+  assert.ok(lrgImpactTime < 100, `150-module BFS impact latency (${lrgImpactTime.toFixed(2)}ms) exceeded 100ms budget`);
+  assert.ok(searchStats.p95Ms < 100, `Search P95 latency (${searchStats.p95Ms}ms) exceeded 100ms budget`);
+
+  if (jsonMode) {
+    console.log(
+      JSON.stringify(
+        {
+          totalFiles: files.length,
+          totalLines,
+          totalSymbols: totalSymbolsExtracted,
+          scanDurationMs: Number(scanDurationMs.toFixed(2)),
+          meanParseBatchMs: Number(avgParseDurationMs.toFixed(2)),
+          parseThroughputLinesSec: Math.round(parseThroughputLinesSec),
+          searchP95Ms: searchStats.p95Ms,
+          largeGraph150Ms: Number(lrgGraphTime.toFixed(3)),
+          largeBfs150Ms: Number(lrgImpactTime.toFixed(3)),
+          peakHeapMB: Number((peakHeapUsedBytes / (1024 * 1024)).toFixed(2)),
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
 
   console.log('================================================================');
   console.log('✅ BENCHMARK SUITE COMPLETE - ALL CORRECTNESS ASSERTIONS PASSED');
