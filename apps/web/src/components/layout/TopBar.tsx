@@ -71,6 +71,54 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [githubUrlInput, setGithubUrlInput] = useState("");
   const [githubUrlError, setGithubUrlError] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileOverlayRef = useRef<HTMLDivElement>(null);
+  const wasMobileMenuOpen = useRef(false);
+
+  // Return focus to Menu button on close and trap Tab / Escape while mobile overlay is open
+  useEffect(() => {
+    if (isMobileMenuOpen) {
+      wasMobileMenuOpen.current = true;
+      const overlay = mobileOverlayRef.current;
+      const firstFocusable = overlay?.querySelector<HTMLElement>("button, a");
+      firstFocusable?.focus();
+
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setIsMobileMenuOpen(false);
+          return;
+        }
+        if (e.key === "Tab" && overlay) {
+          const overlayFocusables = Array.from(
+            overlay.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")
+          );
+          const focusables = mobileMenuBtnRef.current
+            ? [mobileMenuBtnRef.current, ...overlayFocusables]
+            : overlayFocusables;
+          if (focusables.length === 0) return;
+          const currentIdx = focusables.indexOf(document.activeElement as HTMLElement);
+          if (e.shiftKey) {
+            if (currentIdx <= 0) {
+              e.preventDefault();
+              focusables[focusables.length - 1].focus();
+            }
+          } else {
+            if (currentIdx === -1 || currentIdx >= focusables.length - 1) {
+              e.preventDefault();
+              focusables[0].focus();
+            }
+          }
+        }
+      };
+
+      document.addEventListener("keydown", handleKeyDown);
+      return () => document.removeEventListener("keydown", handleKeyDown);
+    } else if (wasMobileMenuOpen.current) {
+      wasMobileMenuOpen.current = false;
+      mobileMenuBtnRef.current?.focus();
+    }
+  }, [isMobileMenuOpen]);
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -347,6 +395,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Mobile Menu / Close Toggle (<=768px) */}
         <button
+          ref={mobileMenuBtnRef}
           type="button"
           className="topbar-mobile-menu-btn"
           onClick={() => setIsMobileMenuOpen((v) => !v)}
@@ -368,7 +417,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {isMobileMenuOpen && (
-        <div className="topbar-mobile-overlay" role="dialog" aria-label="Navigation menu">
+        <div
+          ref={mobileOverlayRef}
+          className="topbar-mobile-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div className="topbar-mobile-overlay-inner">
             <div className="topbar-mobile-section">
               <span className="topbar-mobile-index font-mono">01</span>
