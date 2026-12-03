@@ -258,7 +258,11 @@ describe('RepoGraph API Test Suite', () => {
   });
 
   it('GET /api/repositories/:id/file should reject absolute filesystem escape paths with 403', async () => {
-    const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/file?path=C%3A%5CWindows%5CSystem32%5Ccmd.exe`);
+    const absTarget = process.platform === 'win32' ? 'C:\\Windows\\System32\\cmd.exe' : '/etc/passwd';
+    const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/file?path=${encodeURIComponent(absTarget)}`);
     assert.equal(res.status, 403);
+
+    const winRes = await fetch(`${baseUrl}/api/repositories/${testRepo}/file?path=C%3A%5CWindows%5CSystem32%5Ccmd.exe`);
+    assert.equal(winRes.status, 403);
   });
 });

@@ -502,6 +502,11 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     }
 
     const cleanPath = requestedPath.trim();
+    if (/^[A-Za-z]:[\\/]/.test(cleanPath) || cleanPath.startsWith('\\\\') || cleanPath.startsWith('//')) {
+      res.status(403).json({ error: 'Access denied: path escapes repository boundary.' });
+      return;
+    }
+
     const candidatePath = path.resolve(resolved.rootDirectory, cleanPath);
 
     if (!isPathInside(resolved.rootDirectory, candidatePath)) {
