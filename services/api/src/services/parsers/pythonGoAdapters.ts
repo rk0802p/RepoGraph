@@ -112,10 +112,17 @@ export function createPythonParserAdapter(): LanguageParserAdapter {
           continue;
         }
 
-        // Function / method declaration: `def foo(...):` or `async def foo(...):`
+        // Function / method declaration (supports single-line & multi-line signatures)
         const defMatch = trimmed.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
         if (defMatch) {
           const fnName = defMatch[1];
+          let endLine = lineNum;
+          if (!trimmed.endsWith(':')) {
+            for (let j = i + 1; j < Math.min(lines.length, i + 15); j += 1) {
+              endLine = j + 1;
+              if (lines[j].trim().endsWith(':')) break;
+            }
+          }
           const fullName =
             currentClass && indent > currentClass.indent
               ? `${currentClass.name}.${fnName}`
@@ -128,7 +135,7 @@ export function createPythonParserAdapter(): LanguageParserAdapter {
             name: fullName,
             kind: 'function',
             startLine: lineNum,
-            endLine: lineNum,
+            endLine,
             isExported,
           });
           currentFn = { name: fullName, indent };

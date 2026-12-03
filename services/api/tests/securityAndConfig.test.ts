@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { config, validateConfig, parseAndValidateConfig } from '../src/config/index.js';
+import { parseAndValidateConfig } from '../src/config/index.js';
 import { resolveRepository } from '../src/services/workspaceResolver.js';
 
 test('validates valid configuration without errors', () => {

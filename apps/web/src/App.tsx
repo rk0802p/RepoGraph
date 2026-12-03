@@ -4,12 +4,14 @@ import {
   analyzeRepository,
   checkApiHealth,
   cloneAndAnalyzeRepository,
+  fetchDiagnostics,
   fetchSavedImpactReports,
   listRepositories,
   saveImpactReport,
   type AnalyzedFile,
   type ApiHealth,
   type ChangeImpactReport,
+  type GraphDiagnosticsResponse,
   type ImpactedFile,
   type RepositoryAnalysis,
   type RepositoryItem,
@@ -42,6 +44,7 @@ export function App() {
   const impactRequestId = useRef(0);
   const [savedReports, setSavedReports] = useState<SavedImpactReport[]>([]);
   const [savingImpactReport, setSavingImpactReport] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<GraphDiagnosticsResponse | null>(null);
   const analysisRequestId = useRef(0);
   const analysisAbortRef = useRef<AbortController | null>(null);
 
@@ -299,6 +302,7 @@ export function App() {
     const repoKey = analysis?.repositoryId || analysis?.repository;
     if (!repoKey) {
       setSavedReports([]);
+      setDiagnostics(null);
       return;
     }
     let cancelled = false;
@@ -313,10 +317,21 @@ export function App() {
           setSavedReports([]);
         }
       });
+    fetchDiagnostics(repoKey)
+      .then((res) => {
+        if (!cancelled) {
+          setDiagnostics(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDiagnostics(null);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [analysis?.repository, analysis?.repositoryId]);
+  }, [analysis?.repository, analysis?.repositoryId, analysis?.scanId]);
 
   async function handleSaveImpactReport() {
     if (!analysis || !impactReport) return;
@@ -454,6 +469,7 @@ export function App() {
         onSaveImpactReport={handleSaveImpactReport}
         savingImpactReport={savingImpactReport}
         onLoadSavedReport={handleLoadSavedReport}
+        diagnostics={diagnostics}
       />
 
       {/* Raycast-style Command Palette Overlay */}

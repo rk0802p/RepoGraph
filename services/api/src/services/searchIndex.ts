@@ -1,9 +1,13 @@
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import {
   mapCodeSymbolKind,
+  type AnalyzedFile,
   type AssistantCitation,
   type CodeSymbol,
   type SearchResultItem,
 } from '@repograph/shared-types';
+import { isPathInside } from './workspaceResolver.js';
 
 interface IndexedFileEntry {
   path: string;
@@ -283,3 +287,30 @@ class InMemorySearchIndexStore {
 }
 
 export const searchIndex = new InMemorySearchIndexStore();
+
+export async function ensureSearchIndex(
+  rootDirectory: string,
+  scanId: string,
+  files: AnalyzedFile[]
+): Promise<void> {
+  if (searchIndex.has(scanId)) {
+    return;
+  }
+
+  const indexedFiles = await Promise.all(
+    files.map(async (file) => {
+      const fullPath = path.resolve(rootDirectory, file.path);
+      if (!isPathInside(rootDirectory, fullPath)) {
+        return { path: file.path, content: '', symbols: file.symbols };
+      }
+      try {
+        const content = await readFile(fullPath, 'utf8');
+        return { path: file.path, content, symbols: file.symbols };
+      } catch {
+        return { path: file.path, content: '', symbols: file.symbols };
+      }
+    })
+  );
+
+  searchIndex.set(scanId, indexedFiles);
+}

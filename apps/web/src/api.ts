@@ -204,6 +204,29 @@ export function fetchSavedImpactReports(
   );
 }
 
+export interface GraphDiagnosticsResponse {
+  repository: string;
+  scanId: string;
+  totalNodes: number;
+  totalEdges: number;
+  circularDependencies: string[][];
+  orphanModules: string[];
+  topHubs: Array<{
+    path: string;
+    inDegree: number;
+    outDegree: number;
+    totalDegree: number;
+  }>;
+}
+
+export function fetchDiagnostics(
+  repositoryId: string
+): Promise<GraphDiagnosticsResponse> {
+  return request<GraphDiagnosticsResponse>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/diagnostics`
+  );
+}
+
 export function formatImpactReportMarkdown(
   repositoryName: string,
   report: ChangeImpactReport

@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 import { runCli } from "../src/cli.js";
 import { handleMcpMessage } from "../src/mcp.js";
 import { searchIndex } from "../src/services/searchIndex.js";
+import { scanRepository } from "../src/services/repositoryScanner.js";
+import { parseCode } from "../src/services/codeParser.js";
 import { createApp } from "../src/app.js";
 
 test("5.1: CLI analyze, diagnostics, and impact --format sarif produce valid structured output", async () => {
@@ -120,4 +125,52 @@ test("5.3: searchIndex inverted token postings retrieve exact and partial matche
   assert.ok(partial.totalMatches >= 1);
   assert.ok(partial.results.every((r) => r.filePath === "src/db/connection.ts"));
   assert.equal(partial.results[0]?.symbolName, "connectPostgres");
+});
+
+test("lazy searchIndex hydration works in MCP even after searchIndex.clear()", async () => {
+  searchIndex.clear();
+  const resp = await handleMcpMessage({
+    id: 99,
+    method: "tools/call",
+    params: {
+      name: "repograph_search",
+      arguments: { query: "ParserRegistry", repoPath: "." },
+    },
+  });
+  assert.ok(resp && "result" in resp);
+  const text = (resp.result as { content: Array<{ text: string }> }).content[0].text;
+  const parsed = JSON.parse(text) as { totalMatches: number };
+  assert.ok(parsed.totalMatches > 0);
+});
+
+test("nested .gitignore files inside subdirectories are respected by scanRepository", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "repograph-nested-ignore-"));
+  try {
+    await mkdir(path.join(tmpDir, "packages", "sub", "generated"), { recursive: true });
+    await writeFile(path.join(tmpDir, "packages", "sub", ".gitignore"), "generated/\n", "utf8");
+    await writeFile(path.join(tmpDir, "packages", "sub", "index.ts"), "export const ok = 1;\n", "utf8");
+    await writeFile(path.join(tmpDir, "packages", "sub", "generated", "out.ts"), "export const skip = 1;\n", "utf8");
+
+    const files = await scanRepository(tmpDir);
+    const paths = files.map((f) => f.path);
+    assert.ok(paths.includes("packages/sub/index.ts"));
+    assert.ok(!paths.includes("packages/sub/generated/out.ts"));
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("multi-line Python def signature records accurate startLine and endLine", () => {
+  const py = `
+def complex_fn(
+    arg1: str,
+    arg2: int = 0
+) -> bool:
+    return True
+`;
+  const parsed = parseCode(py, ".py");
+  const sym = parsed.symbols.find((s) => s.name === "complex_fn");
+  assert.ok(sym);
+  assert.equal(sym.startLine, 2);
+  assert.equal(sym.endLine, 5);
 });

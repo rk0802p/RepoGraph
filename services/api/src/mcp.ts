@@ -4,7 +4,7 @@ import { getOrAnalyzeRepository } from './services/repositoryAnalyzer.js';
 import { analyzeMultiFileChangeImpact } from './services/impactAnalyzer.js';
 import { analyzeGraphDiagnostics } from './services/graphDiagnostics.js';
 import { buildAgentContextPack } from './services/contextPack.js';
-import { searchIndex } from './services/searchIndex.js';
+import { ensureSearchIndex, searchIndex } from './services/searchIndex.js';
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -128,6 +128,7 @@ export async function handleMcpMessage(
     if (toolName === 'repograph_search') {
       const query = String(args.query ?? '');
       const limit = typeof args.limit === 'number' ? args.limit : 20;
+      await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
       const res = searchIndex.search(analysis.scanId, query, limit);
       return {
         jsonrpc: '2.0',
@@ -168,6 +169,7 @@ export async function handleMcpMessage(
     }
 
     if (toolName === 'repograph_context_pack') {
+      await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
       const pack = buildAgentContextPack(analysis, {
         filePath: typeof args.filePath === 'string' ? args.filePath : undefined,
         query: typeof args.query === 'string' ? args.query : undefined,

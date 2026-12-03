@@ -1,13 +1,11 @@
 import { Router, Request, Response } from 'express';
-import path from 'node:path';
-import { readFile } from 'node:fs/promises';
 import type {
   SearchResponse,
   SearchMode,
 } from '@repograph/shared-types';
-import { isPathInside, resolveRepositoryByParam } from '../services/workspaceResolver.js';
-import { getOrAnalyzeRepository, mapWithConcurrency } from '../services/repositoryAnalyzer.js';
-import { searchIndex } from '../services/searchIndex.js';
+import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
+import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
+import { ensureSearchIndex, searchIndex } from '../services/searchIndex.js';
 
 export const searchRouter = Router();
 
@@ -26,22 +24,7 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
     const mode = (req.query.mode as SearchMode) || 'hybrid';
 
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
-
-    if (!searchIndex.has(analysis.scanId)) {
-      const indexedFiles = await mapWithConcurrency(analysis.files, 16, async (file) => {
-        const fullPath = path.resolve(resolved.rootDirectory, file.path);
-        if (!isPathInside(resolved.rootDirectory, fullPath)) {
-          return { path: file.path, content: '', symbols: file.symbols };
-        }
-        try {
-          const content = await readFile(fullPath, 'utf8');
-          return { path: file.path, content, symbols: file.symbols };
-        } catch {
-          return { path: file.path, content: '', symbols: file.symbols };
-        }
-      });
-      searchIndex.set(analysis.scanId, indexedFiles);
-    }
+    await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
 
     const { results, totalMatches } = searchIndex.search(analysis.scanId, query, 50);
 

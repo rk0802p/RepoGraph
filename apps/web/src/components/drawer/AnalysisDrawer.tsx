@@ -15,6 +15,7 @@ import {
   formatImpactReportMarkdown,
   type AnalyzedFile,
   type ChangeImpactReport,
+  type GraphDiagnosticsResponse,
   type RepositoryAnalysis,
   type SavedImpactReport,
 } from "../../api";
@@ -29,9 +30,10 @@ interface AnalysisDrawerProps {
   onSaveImpactReport?: () => Promise<void> | void;
   savingImpactReport?: boolean;
   onLoadSavedReport?: (report: ChangeImpactReport) => void;
+  diagnostics?: GraphDiagnosticsResponse | null;
 }
 
-type DrawerTab = "overview" | "impact" | "scan-log";
+type DrawerTab = "overview" | "impact" | "diagnostics" | "scan-log";
 
 function isStaticAssetImport(source: string): boolean {
   return /\.(css|scss|sass|less|svg|png|jpg|jpeg|gif|ico|webp|woff|woff2|ttf|eot|wasm)$/i.test(source);
@@ -46,6 +48,7 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
   onSaveImpactReport,
   savingImpactReport = false,
   onLoadSavedReport,
+  diagnostics = null,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DrawerTab>("overview");
@@ -224,6 +227,16 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
             }}
           >
             Impact Paths {impactReport ? `(${impactReport.totalImpactedFiles})` : ""}
+          </button>
+          <button
+            type="button"
+            className={`drawer-tab-btn ${activeTab === "diagnostics" ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab("diagnostics");
+              setIsOpen(true);
+            }}
+          >
+            Diagnostics {diagnostics && diagnostics.circularDependencies.length > 0 ? `(${diagnostics.circularDependencies.length} cycles)` : ""}
           </button>
           <button
             type="button"
@@ -430,7 +443,66 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
             </div>
           )}
 
-          {/* TAB 3: SCAN & HEALTH */}
+          {/* TAB 3: DIAGNOSTICS */}
+          {activeTab === "diagnostics" && (
+            <div className="drawer-health-view">
+              <div className="health-stat-cards-row">
+                <div className="health-card">
+                  <div className="card-top">
+                    {diagnostics && diagnostics.circularDependencies.length > 0 ? (
+                      <AlertTriangle size={16} className="text-amber" />
+                    ) : (
+                      <CheckCircle2 size={16} className="text-green" />
+                    )}
+                    <span className="health-label">CIRCULAR DEPENDENCIES</span>
+                  </div>
+                  <span className="health-val font-mono">
+                    {diagnostics ? `${diagnostics.circularDependencies.length} Cycles` : "Loading..."}
+                  </span>
+                  <span className="health-sub">Strongly connected dependency loops</span>
+                </div>
+
+                <div className="health-card">
+                  <div className="card-top">
+                    <Layers size={16} className="text-blue" />
+                    <span className="health-label">ORPHAN MODULES</span>
+                  </div>
+                  <span className="health-val font-mono">
+                    {diagnostics ? `${diagnostics.orphanModules.length} Orphans` : "Loading..."}
+                  </span>
+                  <span className="health-sub">Zero in-degree non-entry modules</span>
+                </div>
+              </div>
+
+              {diagnostics && diagnostics.circularDependencies.length > 0 && (
+                <div className="broken-imports-panel">
+                  <span className="panel-warning-title font-mono">
+                    CIRCULAR DEPENDENCY CYCLES ({diagnostics.circularDependencies.length})
+                  </span>
+                  <ul className="broken-list font-mono">
+                    {diagnostics.circularDependencies.map((cycle, idx) => (
+                      <li key={idx}>{cycle.join(" ⇄ ")}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {diagnostics && diagnostics.orphanModules.length > 0 && (
+                <div className="broken-imports-panel">
+                  <span className="panel-warning-title font-mono">
+                    ORPHAN MODULES ({diagnostics.orphanModules.length})
+                  </span>
+                  <ul className="broken-list font-mono">
+                    {diagnostics.orphanModules.slice(0, 20).map((orphan) => (
+                      <li key={orphan}>{orphan}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: SCAN & HEALTH */}
           {activeTab === "scan-log" && (
             <div className="drawer-health-view">
               <div className="health-stat-cards-row">

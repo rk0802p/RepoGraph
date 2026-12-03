@@ -167,7 +167,7 @@ function parseTsConfigFile(
     const ownPaths = parsed.compilerOptions?.paths;
     const mergedPaths =
       baseConfig?.paths || ownPaths
-        ? { ...(baseConfig?.paths ?? {}), ...(ownPaths ?? {}) }
+        ? { ...baseConfig?.paths, ...ownPaths }
         : undefined;
 
     return {

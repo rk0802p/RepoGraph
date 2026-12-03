@@ -1,7 +1,5 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
-import path from 'node:path';
-import { readFile } from 'node:fs/promises';
 import {
   isTestFile,
   mapCodeSymbolKind,
@@ -11,11 +9,11 @@ import {
   type IndexedSymbol,
   type SavedImpactReport,
 } from '@repograph/shared-types';
-import { isPathInside, resolveRepositoryByParam } from '../services/workspaceResolver.js';
-import { getOrAnalyzeRepository, mapWithConcurrency } from '../services/repositoryAnalyzer.js';
+import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
+import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { analyzeMultiFileChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
-import { searchIndex } from '../services/searchIndex.js';
+import { ensureSearchIndex, searchIndex } from '../services/searchIndex.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { analyzeGraphDiagnostics } from '../services/graphDiagnostics.js';
 import { buildAgentContextPack } from '../services/contextPack.js';
@@ -85,21 +83,7 @@ analysisRouter.post('/:id/ask', analysisLimiter, async (req: Request, res: Respo
     }
     const keywordList = Array.from(keywords).filter((k) => k.length >= 3);
 
-    if (!searchIndex.has(analysis.scanId)) {
-      const indexedFiles = await mapWithConcurrency(analysis.files, 16, async (file) => {
-        const fullPath = path.resolve(resolved.rootDirectory, file.path);
-        if (!isPathInside(resolved.rootDirectory, fullPath)) {
-          return { path: file.path, content: '', symbols: file.symbols };
-        }
-        try {
-          const content = await readFile(fullPath, 'utf8');
-          return { path: file.path, content, symbols: file.symbols };
-        } catch {
-          return { path: file.path, content: '', symbols: file.symbols };
-        }
-      });
-      searchIndex.set(analysis.scanId, indexedFiles);
-    }
+    await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
 
     const { citations: matchedCitations, matchedSymbols } = searchIndex.queryCitations(
       analysis.scanId,
@@ -363,6 +347,7 @@ analysisRouter.post('/:id/context', analysisLimiter, async (req: Request, res: R
     }
 
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
     const { filePath, query, tokenBudget } = (req.body ?? {}) as {
       filePath?: string;
       query?: string;

@@ -100,7 +100,7 @@ repositoriesRouter.get('/', async (_req: Request, res: Response) => {
       repositories: list,
       total: list.length,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to list repositories' });
   }
 });

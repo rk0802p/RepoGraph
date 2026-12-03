@@ -78,7 +78,11 @@ export function parseIgnoreFile(content: string, baseRelDir = ''): IgnoreRule[] 
 
     const anchored = pattern.startsWith('/') || pattern.includes('/');
     const cleanPattern = pattern.replace(/^\/+/, '');
-    const fullPattern = anchored && prefix ? `${prefix}${cleanPattern}` : cleanPattern;
+    const fullPattern = prefix
+      ? anchored
+        ? `${prefix}${cleanPattern}`
+        : `${prefix}**/${cleanPattern}`
+      : cleanPattern;
 
     try {
       rules.push({

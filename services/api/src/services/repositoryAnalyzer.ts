@@ -7,8 +7,6 @@ import type {
   AnalyzedFile,
   AnalysisSummary,
   RepositoryAnalysis,
-  DependencyGraph,
-  ResolvedImport,
 } from "@repograph/shared-types";
 
 export type { AnalyzedFile, AnalysisSummary, RepositoryAnalysis };
@@ -53,7 +51,7 @@ export async function mapWithConcurrency<T, R>(
   concurrency: number,
   fn: (item: T) => Promise<R>
 ): Promise<R[]> {
-  const results: R[] = new Array(items.length);
+  const results = Array.from({ length: items.length }) as R[];
   let nextIndex = 0;
 
   async function worker(): Promise<void> {
@@ -101,6 +99,7 @@ export async function analyzeRepository(
   let parseErrors = 0;
 
   const rawContentsByPath = new Map<string, string>();
+  let processedCount = 0;
 
   const parsedFiles = await mapWithConcurrency(
     sourceFiles,
@@ -110,6 +109,11 @@ export async function analyzeRepository(
         throw new Error(
           `Repository parsing timed out after ${parserTimeoutSec}s (PARSER_WORKER_TIMEOUT_SEC).`
         );
+      }
+
+      processedCount += 1;
+      if (processedCount % 8 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
 
       languages[file.language] = (languages[file.language] ?? 0) + 1;

@@ -1,0 +1,39 @@
+name: PR Impact Analysis
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared types
+        run: npm --workspace=@repograph/shared-types run build
+
+      - name: Run RepoGraph impact on changed files
+        id: impact
+        run: |
+          CHANGED_FILE=$(git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -E '\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go)$' | head -n 1 || true)
+          if [ -z "$CHANGED_FILE" ]; then
+            echo "No supported source files changed." > impact.md
+          else
+            npm run repograph -- impact "$CHANGED_FILE" . --format markdown > impact.md || echo "Target file not in dependency graph: $CHANGED_FILE" > impact.md
+          fi
+          cat impact.md

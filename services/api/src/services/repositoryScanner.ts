@@ -1,7 +1,7 @@
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config/index.js";
-import { loadRootIgnoreMatcher } from "./ignoreMatcher.js";
+import { loadRootIgnoreMatcher, parseIgnoreFile, type IgnoreMatcher } from "./ignoreMatcher.js";
 
 export type SourceFile = {
   path: string;
@@ -61,10 +61,22 @@ export async function scanRepository(
 
   async function walk(
     currentDirectory: string,
-    depth: number
+    depth: number,
+    matcher: IgnoreMatcher
   ): Promise<void> {
     if (depth > maxDepth || results.length >= maxFiles) {
       return;
+    }
+
+    let activeMatcher = matcher;
+    if (depth > 0) {
+      try {
+        const nestedGitignore = await readFile(path.join(currentDirectory, ".gitignore"), "utf8");
+        const relDir = path.relative(root, currentDirectory).split(path.sep).join("/");
+        activeMatcher = matcher.extend(parseIgnoreFile(nestedGitignore, relDir));
+      } catch {
+        // No nested .gitignore
+      }
     }
 
     const entries = await readdir(currentDirectory, {
@@ -86,12 +98,12 @@ export async function scanRepository(
       if (entry.isDirectory()) {
         if (
           IGNORED_DIRECTORIES.has(entry.name) ||
-          ignoreMatcher.isIgnored(relPosixPath, true)
+          activeMatcher.isIgnored(relPosixPath, true)
         ) {
           continue;
         }
 
-        await walk(absolutePath, depth + 1);
+        await walk(absolutePath, depth + 1, activeMatcher);
         continue;
       }
 
@@ -99,7 +111,7 @@ export async function scanRepository(
         continue;
       }
 
-      if (ignoreMatcher.isIgnored(relPosixPath, false)) {
+      if (activeMatcher.isIgnored(relPosixPath, false)) {
         continue;
       }
 
@@ -127,7 +139,7 @@ export async function scanRepository(
     }
   }
 
-  await walk(root, 0);
+  await walk(root, 0, ignoreMatcher);
 
   return results.sort((a, b) => a.path.localeCompare(b.path));
 }
