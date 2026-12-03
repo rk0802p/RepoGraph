@@ -29,13 +29,29 @@ export function analyzeChangeImpact(
   changedFile: string
 ): ImpactAnalysisResult {
   const normalizedPath = changedFile.replace(/\\/g, "/").replace(/^\.\/+/, "");
+  return analyzeMultiFileChangeImpact(graph, [normalizedPath]);
+}
+
+export function analyzeMultiFileChangeImpact(
+  graph: DependencyGraph,
+  changedFiles: string[]
+): ImpactAnalysisResult {
+  const normalizedInputs = Array.from(
+    new Set(
+      changedFiles
+        .map((f) => f.replace(/\\/g, "/").replace(/^\.\/+/, ""))
+        .filter((f) => f.length > 0)
+    )
+  );
 
   const nodePaths = new Set(graph.nodes.map((node) => node.path));
+  const validChangedFiles = normalizedInputs.filter((f) => nodePaths.has(f));
 
-  if (!nodePaths.has(normalizedPath)) {
+  if (validChangedFiles.length === 0) {
+    const label = normalizedInputs[0] ?? "";
     return {
       success: false,
-      error: `File "${normalizedPath}" was not found in the dependency graph.`,
+      error: `File "${label}" was not found in the dependency graph.`,
     };
   }
 
@@ -70,21 +86,20 @@ export function analyzeChangeImpact(
     path: string;
     distance: number;
     importLine: number;
-  }> = [
-    {
-      path: normalizedPath,
-      distance: 0,
-      importLine: 0,
-    },
-  ];
+    isTypeOnly: boolean;
+  }> = validChangedFiles.map((filePath) => ({
+    path: filePath,
+    distance: 0,
+    importLine: 0,
+    isTypeOnly: false,
+  }));
 
-  const visited = new Set<string>([normalizedPath]);
-  const parents = new Map<string, { parent: string; line: number }>();
-  const discovered: Array<{
-    path: string;
-    distance: number;
-    importLine: number;
-  }> = [];
+  const visited = new Set<string>(validChangedFiles);
+  const parents = new Map<string, { parent: string; line: number; isTypeOnly: boolean }>();
+  const discoveredByPath = new Map<
+    string,
+    { path: string; distance: number; importLine: number; isTypeOnly: boolean }
+  >();
 
   for (let index = 0; index < queue.length; index += 1) {
     const current = queue[index];
@@ -98,34 +113,48 @@ export function analyzeChangeImpact(
 
     for (const dependentEdge of dependentEdges) {
       const dependentPath = dependentEdge.dependentPath;
+      const edgeTypeOnly = Boolean(dependentEdge.edge.isTypeOnly);
+      const pathTypeOnly =
+        current.distance === 0 ? edgeTypeOnly : current.isTypeOnly || edgeTypeOnly;
+      const distance = current.distance + 1;
 
       if (visited.has(dependentPath)) {
+        // If we already visited at the same distance via a type-only path,
+        // upgrade to a runtime path if one exists.
+        const existing = discoveredByPath.get(dependentPath);
+        if (existing && existing.distance === distance && existing.isTypeOnly && !pathTypeOnly) {
+          existing.isTypeOnly = false;
+          existing.importLine = dependentEdge.edge.startLine;
+          parents.set(dependentPath, {
+            parent: current.path,
+            line: dependentEdge.edge.startLine,
+            isTypeOnly: false,
+          });
+        }
         continue;
       }
 
       visited.add(dependentPath);
 
-      const distance = current.distance + 1;
       parents.set(dependentPath, {
         parent: current.path,
         line: dependentEdge.edge.startLine,
+        isTypeOnly: pathTypeOnly,
       });
 
-      discovered.push({
+      const entry = {
         path: dependentPath,
         distance,
         importLine: dependentEdge.edge.startLine,
-      });
+        isTypeOnly: pathTypeOnly,
+      };
+      discoveredByPath.set(dependentPath, entry);
 
-      queue.push({
-        path: dependentPath,
-        distance,
-        importLine: dependentEdge.edge.startLine,
-      });
+      queue.push(entry);
     }
   }
 
-  const impactedFiles: ImpactedFile[] = discovered.map((item) => {
+  const impactedFiles: ImpactedFile[] = Array.from(discoveredByPath.values()).map((item) => {
     const dependencyChain: string[] = [];
     let cursor: string | undefined = item.path;
     while (cursor !== undefined) {
@@ -140,6 +169,7 @@ export function analyzeChangeImpact(
       relationship: item.distance === 1 ? "direct" : "transitive",
       dependencyChain,
       importLine: item.importLine,
+      ...(item.isTypeOnly ? { isTypeOnly: true } : {}),
     };
   });
 
@@ -156,7 +186,7 @@ export function analyzeChangeImpact(
   return {
     success: true,
     report: {
-      changedFile: normalizedPath,
+      changedFile: validChangedFiles[0],
       totalImpactedFiles: impactedFiles.length,
       directDependents,
       transitiveDependents:

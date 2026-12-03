@@ -9,16 +9,22 @@ import {
   type AssistantQueryResponse,
   type ImpactFinding,
   type IndexedSymbol,
-  type AssistantCitation,
   type SavedImpactReport,
 } from '@repograph/shared-types';
-import { isPathInside, resolveRepository } from '../services/workspaceResolver.js';
+import { isPathInside, resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository, mapWithConcurrency } from '../services/repositoryAnalyzer.js';
-import { buildDependencyGraph } from '../services/dependencyGraph.js';
-import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
+import { analyzeMultiFileChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
+import { searchIndex } from '../services/searchIndex.js';
+import { createRateLimiter } from '../middleware/rateLimiter.js';
 
 export const analysisRouter = Router();
+
+const analysisLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 30,
+  keyPrefix: 'analysis',
+});
 
 // Extract changed file paths from standard Unified Git Diff output
 function extractChangedFilesFromDiff(diffText: string): string[] {
@@ -40,10 +46,9 @@ function extractChangedFilesFromDiff(diffText: string): string[] {
 }
 
 // POST /api/repositories/:id/ask (Dynamic Evidence-Grounded Q&A)
-analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
+analysisRouter.post('/:id/ask', analysisLimiter, async (req: Request, res: Response) => {
   try {
-    const rawRepoId = req.params.id as string;
-    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
 
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
@@ -78,78 +83,26 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
     }
     const keywordList = Array.from(keywords).filter((k) => k.length >= 3);
 
-    interface ScoredCitation {
-      citation: AssistantCitation;
-      score: number;
+    if (!searchIndex.has(analysis.scanId)) {
+      const indexedFiles = await mapWithConcurrency(analysis.files, 16, async (file) => {
+        const fullPath = path.resolve(resolved.rootDirectory, file.path);
+        if (!isPathInside(resolved.rootDirectory, fullPath)) {
+          return { path: file.path, content: '', symbols: file.symbols };
+        }
+        try {
+          const content = await readFile(fullPath, 'utf8');
+          return { path: file.path, content, symbols: file.symbols };
+        } catch {
+          return { path: file.path, content: '', symbols: file.symbols };
+        }
+      });
+      searchIndex.set(analysis.scanId, indexedFiles);
     }
-    const scoredCitations: ScoredCitation[] = [];
-    const matchedSymbols: string[] = [];
 
-    await mapWithConcurrency(analysis.files, 16, async (file) => {
-      const fullPath = path.resolve(resolved.rootDirectory, file.path);
-      if (!isPathInside(resolved.rootDirectory, fullPath)) {
-        return;
-      }
-
-      let fileContent = '';
-      let lines: string[] = [];
-
-      try {
-        fileContent = await readFile(fullPath, 'utf8');
-        lines = fileContent.split(/\r?\n/);
-      } catch {
-        return;
-      }
-
-      // Check symbol declarations
-      for (const sym of file.symbols) {
-        const symLower = sym.name.toLowerCase();
-        let symScore = 0;
-        for (const kw of keywordList) {
-          if (symLower === kw) symScore += 3;
-          else if (symLower.includes(kw)) symScore += 2;
-        }
-
-        if (symScore > 0) {
-          matchedSymbols.push(sym.name);
-          const start = Math.max(0, sym.startLine - 1);
-          const end = Math.min(lines.length, sym.endLine);
-          const snippet = lines.slice(start, end).slice(0, 5).join('\n');
-
-          scoredCitations.push({
-            score: symScore,
-            citation: {
-              filePath: file.path,
-              startLine: sym.startLine,
-              endLine: sym.endLine,
-              symbolName: sym.name,
-              snippet,
-            },
-          });
-        }
-      }
-
-      // Check if file path itself matches keywords
-      let pathScore = 0;
-      for (const kw of keywordList) {
-        if (file.path.toLowerCase().includes(kw)) pathScore += 1;
-      }
-      if (pathScore > 0) {
-        scoredCitations.push({
-          score: pathScore,
-          citation: {
-            filePath: file.path,
-            startLine: 1,
-            endLine: Math.min(10, lines.length),
-            snippet: lines.slice(0, 5).join('\n'),
-          },
-        });
-      }
-    });
-
-    // Rank citations by relevance score descending
-    scoredCitations.sort((a, b) => b.score - a.score);
-    const matchedCitations = scoredCitations.slice(0, 5).map((s) => s.citation);
+    const { citations: matchedCitations, matchedSymbols } = searchIndex.queryCitations(
+      analysis.scanId,
+      keywordList
+    );
 
     let answer = '';
     if (matchedCitations.length > 0) {
@@ -184,10 +137,9 @@ analysisRouter.post('/:id/ask', async (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/:id/impact-analysis (Dynamic Change-Impact Analysis)
-analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) => {
+analysisRouter.post('/:id/impact-analysis', analysisLimiter, async (req: Request, res: Response) => {
   try {
-    const rawRepoId = req.params.id as string;
-    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
 
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
@@ -197,7 +149,7 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
     const diffText = (req.body?.diffText as string) || '';
     const specifiedFile = (req.body?.file as string) || '';
 
-    // Determine target file to analyze
+    // Determine target files to analyze
     const changedFiles = specifiedFile.trim()
       ? [specifiedFile.trim()]
       : extractChangedFilesFromDiff(diffText);
@@ -210,43 +162,58 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
     }
 
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
-    const depGraph = buildDependencyGraph(analysis.files);
-
-    const primaryChangedFile = changedFiles[0];
-    const impactResult = analyzeChangeImpact(depGraph, primaryChangedFile);
+    const impactResult = analyzeMultiFileChangeImpact(analysis.graph, changedFiles);
 
     if (!impactResult.success) {
       res.status(404).json({ error: impactResult.error });
       return;
     }
 
-    const changedFileObj = analysis.files.find((f) => f.path === primaryChangedFile);
-    const changedSymbols: IndexedSymbol[] = (changedFileObj?.symbols || []).map((s) => ({
-      id: `sym:${primaryChangedFile}:${s.name}`,
-      fileId: primaryChangedFile,
-      revisionId: 'HEAD',
-      name: s.name,
-      qualifiedName: `${primaryChangedFile}::${s.name}`,
-      kind: mapCodeSymbolKind(s.kind),
-      span: { startLine: s.startLine, startColumn: 0, endLine: s.endLine, endColumn: 0 },
-      isExported: true,
-    }));
+    const changedSet = new Set(
+      changedFiles.map((f) => f.replace(/\\/g, '/').replace(/^\.\/+/, ''))
+    );
+    const changedSymbols: IndexedSymbol[] = [];
+    for (const fileObj of analysis.files) {
+      if (!changedSet.has(fileObj.path)) continue;
+      for (const s of fileObj.symbols) {
+        changedSymbols.push({
+          id: `sym:${fileObj.path}:${s.name}:${s.kind}:${s.startLine}`,
+          fileId: fileObj.path,
+          revisionId: 'HEAD',
+          name: s.name,
+          qualifiedName: `${fileObj.path}::${s.name}`,
+          kind: mapCodeSymbolKind(s.kind),
+          span: { startLine: s.startLine, startColumn: 0, endLine: s.endLine, endColumn: 0 },
+          isExported: s.isExported ?? false,
+        });
+      }
+    }
 
     const findings: ImpactFinding[] = impactResult.report.impactedFiles.map((f, idx) => {
       const isTest = isTestFile(f.path);
       const isDirect = f.relationship === 'direct';
+      const isTypeOnly = Boolean(f.isTypeOnly);
+      const rootChangedFile = f.dependencyChain[0] ?? changedFiles[0];
+
+      const priority: ImpactFinding['priority'] = isTypeOnly
+        ? isDirect
+          ? 'medium'
+          : 'needs_inspection'
+        : isDirect
+          ? 'high'
+          : 'medium';
 
       return {
         id: `finding-${idx + 1}`,
         targetSymbolId: `file:${f.path}`,
         targetSymbolName: f.path.split('/').pop() || f.path,
         targetFilePath: f.path,
-        priority: isDirect ? 'high' : 'medium',
-        confidenceLabel: isDirect ? 'observed' : 'likely',
+        priority,
+        confidenceLabel: isDirect && !isTypeOnly ? 'observed' : 'likely',
         dependencyPath: f.dependencyChain,
         rationale: isDirect
-          ? `Direct consumer importing "${primaryChangedFile}" at line ${f.importLine}`
-          : `Transitive dependent (distance: ${f.distance}) via path: ${f.dependencyChain.join(' ➔ ')}`,
+          ? `Direct consumer importing "${rootChangedFile}" at line ${f.importLine}${isTypeOnly ? ' (type-only import)' : ''}`
+          : `Transitive dependent (distance: ${f.distance}) via path: ${f.dependencyChain.join(' ➔ ')}${isTypeOnly ? ' (type-only)' : ''}`,
         suggestedTests: isTest
           ? [
               {
@@ -262,6 +229,7 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
 
     const highCount = findings.filter((f) => f.priority === 'high').length;
     const medCount = findings.filter((f) => f.priority === 'medium').length;
+    const needsInspectionCount = findings.filter((f) => f.priority === 'needs_inspection').length;
 
     const report: ImpactAnalysisReport = {
       id: `analysis-${Date.now()}`,
@@ -274,7 +242,7 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
         totalChangedSymbols: changedSymbols.length,
         highImpactCount: highCount,
         mediumImpactCount: medCount,
-        needsInspectionCount: 0,
+        needsInspectionCount,
       },
       changedSymbols,
       findings,
@@ -298,8 +266,7 @@ analysisRouter.post('/:id/impact-analysis', async (req: Request, res: Response) 
  */
 analysisRouter.post('/:id/impact-reports', async (req: Request, res: Response) => {
   try {
-    const rawRepoId = req.params.id as string;
-    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;
@@ -338,8 +305,7 @@ analysisRouter.post('/:id/impact-reports', async (req: Request, res: Response) =
  */
 analysisRouter.get('/:id/impact-reports', async (req: Request, res: Response) => {
   try {
-    const rawRepoId = req.params.id as string;
-    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
       return;

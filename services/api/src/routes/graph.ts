@@ -6,17 +6,15 @@ import {
   type IndexedSymbol,
   type GraphEdge,
 } from '@repograph/shared-types';
-import { resolveRepository } from '../services/workspaceResolver.js';
+import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
-import { buildDependencyGraph } from '../services/dependencyGraph.js';
 
 export const graphRouter = Router();
 
 // GET /api/repositories/:id/graph
 graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
   try {
-    const rawRepoId = req.params.id as string;
-    const resolved = await resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
+    const resolved = await resolveRepositoryByParam(req.params.id as string);
 
     if ('error' in resolved) {
       res.status(resolved.status).json({ error: resolved.error });
@@ -28,7 +26,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
 
     // Analyze repository with real Tree-sitter parser (using fingerprint cache when available)
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
-    const depGraph = buildDependencyGraph(analysis.files);
+    const depGraph = analysis.graph;
 
     const allSymbols: IndexedSymbol[] = [];
     const allEdges: GraphEdge[] = [];
@@ -48,13 +46,13 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
         revisionId: 'HEAD',
         name: file.path.split('/').pop() || file.path,
         qualifiedName: file.path,
-        kind: isTest ? 'test_suite' : 'class',
+        kind: isTest ? 'test_suite' : 'module',
         span: { startLine: 1, startColumn: 0, endLine: fileEndLine, endColumn: 0 },
         isExported: true,
       });
 
       for (const sym of file.symbols) {
-        const symId = `sym:${file.path}:${sym.name}`;
+        const symId = `sym:${file.path}:${sym.name}:${sym.kind}:${sym.startLine}`;
         allSymbols.push({
           id: symId,
           fileId: file.path,
@@ -69,7 +67,7 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
             endColumn: 0,
           },
           signature: `${sym.kind} ${sym.name}`,
-          isExported: true,
+          isExported: sym.isExported ?? false,
           parentSymbolId: fileSymbolId,
         });
 

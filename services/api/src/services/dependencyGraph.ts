@@ -58,8 +58,14 @@ export function buildDependencyGraph(
               : "ast_relative";
 
       const edgeKey = `${file.path}->${item.resolvedPath}`;
+      const existing = edgesMap.get(edgeKey);
+      const itemEvidence: EdgeEvidence = {
+        specifier: item.source,
+        line: item.startLine,
+      };
+      const itemIsTypeOnly = Boolean(item.isTypeOnly);
 
-      if (!edgesMap.has(edgeKey)) {
+      if (!existing) {
         edgesMap.set(edgeKey, {
           id: edgeKey,
           source: file.path,
@@ -69,11 +75,46 @@ export function buildDependencyGraph(
           relationType,
           resolutionMethod,
           confidence: item.isDynamic ? "likely" : "observed",
-          evidence: {
-            specifier: item.source,
-            line: item.startLine,
-          },
+          evidence: itemEvidence,
+          ...(itemIsTypeOnly ? { isTypeOnly: true } : {}),
         });
+      } else {
+        const additional = existing.additionalEvidence ?? [];
+        const duplicateEvidence =
+          (existing.evidence.line === itemEvidence.line &&
+            existing.evidence.specifier === itemEvidence.specifier) ||
+          additional.some(
+            (ev) => ev.line === itemEvidence.line && ev.specifier === itemEvidence.specifier
+          );
+
+        if (existing.isTypeOnly && !itemIsTypeOnly) {
+          // Promote runtime import as primary edge evidence while preserving prior type-only evidence
+          if (!duplicateEvidence) {
+            additional.push(existing.evidence);
+          }
+          existing.evidence = itemEvidence;
+          existing.importSource = item.source;
+          existing.startLine = item.startLine;
+          existing.relationType = relationType;
+          existing.resolutionMethod = resolutionMethod;
+          existing.isTypeOnly = false;
+        } else {
+          if (!duplicateEvidence) {
+            additional.push(itemEvidence);
+          }
+          if (relationType === "EXPORTS_FROM" && existing.relationType !== "IMPORTS") {
+            existing.relationType = "EXPORTS_FROM";
+          } else if (relationType === "IMPORTS" && existing.relationType === "DYNAMIC_IMPORT") {
+            existing.relationType = "IMPORTS";
+          }
+        }
+
+        if (!item.isDynamic) {
+          existing.confidence = "observed";
+        }
+        if (additional.length > 0) {
+          existing.additionalEvidence = additional;
+        }
       }
     }
   }

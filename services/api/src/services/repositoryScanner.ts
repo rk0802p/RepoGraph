@@ -16,6 +16,8 @@ const SUPPORTED_EXTENSIONS: Record<string, string> = {
   ".mjs": "JavaScript",
   ".cjs": "JavaScript",
   ".ts": "TypeScript",
+  ".mts": "TypeScript",
+  ".cts": "TypeScript",
   ".tsx": "TypeScript React",
 };
 

@@ -1,6 +1,11 @@
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { realpath, stat, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+
+const execFileAsync = promisify(execFile);
 import type { WorkspacePackageInfo } from '@repograph/shared-types';
 import { config, findMonorepoRoot } from '../config/index.js';
 import { getClonedRepositoryById } from './remoteRepoService.js';
@@ -165,9 +170,43 @@ export async function getRepositoryFingerprint(rootDirectory: string): Promise<{
     } catch {
       // Fallback
     }
+
+    // Include working-tree dirty state so uncommitted edits invalidate cached snapshots
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['status', '--porcelain', '-uall'],
+        { cwd: rootDirectory, timeout: 2000, maxBuffer: 1024 * 1024 }
+      );
+      const trimmed = stdout.trimEnd();
+      if (trimmed.length > 0) {
+        const hash = crypto.createHash('sha256').update(trimmed);
+        const lines = trimmed.split(/\r?\n/).slice(0, 200);
+        for (const line of lines) {
+          const relPath = line.slice(3).trim().replace(/^"|"$/g, '');
+          const arrowIdx = relPath.indexOf(' -> ');
+          const targetRel = arrowIdx >= 0 ? relPath.slice(arrowIdx + 4) : relPath;
+          try {
+            const st = await stat(path.join(rootDirectory, targetRel));
+            hash.update(`|${targetRel}:${st.size}:${Math.trunc(st.mtimeMs)}`);
+          } catch {
+            hash.update(`|${targetRel}:deleted`);
+          }
+        }
+        commitSha = `${commitSha}-dirty-${hash.digest('hex').slice(0, 8)}`;
+      }
+    } catch {
+      // Ignore if git binary is unavailable or times out
+    }
   }
 
   return { commitSha, branch };
+}
+
+export async function resolveRepositoryByParam(
+  rawRepoId: string
+): Promise<RepositoryResolution> {
+  return resolveRepository(rawRepoId === 'repo-sample-01' ? 'RepoGraph' : rawRepoId);
 }
 
 /**

@@ -8,6 +8,8 @@ export type { ResolvedImport };
 const EXTENSIONS = [
   ".ts",
   ".tsx",
+  ".mts",
+  ".cts",
   ".js",
   ".jsx",
   ".mjs",
@@ -226,11 +228,20 @@ function findNearestTsConfig(
 
 function buildFileCandidates(basePath: string): string[] {
   const importExtension = path.posix.extname(basePath).toLowerCase();
+  const mappedExtensions: string[] = [];
+  if (importExtension === ".js") {
+    mappedExtensions.push(basePath.slice(0, -3) + ".ts", basePath.slice(0, -3) + ".tsx");
+  } else if (importExtension === ".jsx") {
+    mappedExtensions.push(basePath.slice(0, -4) + ".tsx");
+  } else if (importExtension === ".mjs") {
+    mappedExtensions.push(basePath.slice(0, -4) + ".mts");
+  } else if (importExtension === ".cjs") {
+    mappedExtensions.push(basePath.slice(0, -4) + ".cts");
+  }
+
   return [
     basePath,
-    ...(importExtension === ".js"
-      ? [basePath.slice(0, -3) + ".ts", basePath.slice(0, -3) + ".tsx"]
-      : []),
+    ...mappedExtensions,
     ...EXTENSIONS.map((extension) => basePath + extension),
     ...EXTENSIONS.map((extension) => path.posix.join(basePath, `index${extension}`)),
   ];
@@ -444,15 +455,36 @@ export function resolveImports(
       const directMatch = workspacePackages.get(item.source);
       if (directMatch) {
         const normEntry = normalizePath(directMatch.entryPoint);
-        const matchedPath = filesByPath.has(normEntry)
+        let matchedPath: string | undefined = filesByPath.has(normEntry)
           ? normEntry
-          : Array.from(filesByPath).find(
-              (p) =>
-                p.startsWith(directMatch.directory) &&
-                (p.endsWith("index.ts") ||
-                  p.endsWith("index.tsx") ||
-                  p.endsWith("index.js"))
-            );
+          : undefined;
+
+        if (!matchedPath && directMatch.exports && "." in directMatch.exports) {
+          const rootExport = extractExportTargetString(directMatch.exports["."]);
+          if (rootExport) {
+            for (const mapped of mapDistTargetToSource(rootExport)) {
+              const cand = normalizePath(path.posix.join(directMatch.directory, mapped));
+              const found = buildFileCandidates(cand).find((c) => filesByPath.has(c));
+              if (found) {
+                matchedPath = found;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!matchedPath) {
+          for (const fallbackBase of [
+            normalizePath(path.posix.join(directMatch.directory, "src")),
+            normalizePath(directMatch.directory),
+          ]) {
+            const found = buildFileCandidates(fallbackBase).find((c) => filesByPath.has(c));
+            if (found) {
+              matchedPath = found;
+              break;
+            }
+          }
+        }
 
         if (matchedPath) {
           return {

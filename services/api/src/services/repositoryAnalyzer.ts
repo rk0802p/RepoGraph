@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { config } from "../config/index.js";
 import type {
   WorkspacePackageInfo,
   AnalyzedFile,
@@ -32,12 +33,15 @@ import {
   getRepositoryFingerprint,
 } from "./workspaceResolver.js";
 import { snapshotStore } from "./snapshotStore.js";
+import { searchIndex } from "./searchIndex.js";
 
 export interface AnalyzeOptions {
   repositoryId?: string;
   workspacePackages?: Map<string, WorkspacePackageInfo>;
   commitSha?: string;
   branch?: string;
+  parserTimeoutSec?: number;
+  preScannedFiles?: SourceFile[];
 }
 
 const READ_CONCURRENCY = 32;
@@ -69,7 +73,7 @@ export async function analyzeRepository(
   repositoryName: string,
   options: AnalyzeOptions = {}
 ): Promise<RepositoryAnalysis> {
-  const scannedFiles = await scanRepository(rootDirectory);
+  const scannedFiles = options.preScannedFiles ?? (await scanRepository(rootDirectory));
   const isServerless = Boolean(process.env.VERCEL);
   const truncated = isServerless && scannedFiles.length > SERVERLESS_MAX_FILES;
   const sourceFiles = truncated ? scannedFiles.slice(0, SERVERLESS_MAX_FILES) : scannedFiles;
@@ -78,6 +82,9 @@ export async function analyzeRepository(
         `Serverless file limit reached: analyzed ${SERVERLESS_MAX_FILES} of ${scannedFiles.length} discovered files.`,
       ]
     : [];
+
+  const parserTimeoutSec = options.parserTimeoutSec ?? config.limits.parserTimeoutSec;
+  const deadlineMs = Date.now() + parserTimeoutSec * 1000;
 
   const workspacePackages =
     options.workspacePackages ??
@@ -92,10 +99,18 @@ export async function analyzeRepository(
   let totalSymbols = 0;
   let parseErrors = 0;
 
+  const rawContentsByPath = new Map<string, string>();
+
   const parsedFiles = await mapWithConcurrency(
     sourceFiles,
     READ_CONCURRENCY,
     async (file) => {
+      if (Date.now() > deadlineMs) {
+        throw new Error(
+          `Repository parsing timed out after ${parserTimeoutSec}s (PARSER_WORKER_TIMEOUT_SEC).`
+        );
+      }
+
       languages[file.language] = (languages[file.language] ?? 0) + 1;
 
       const absolutePath = path.resolve(rootDirectory, file.path);
@@ -113,6 +128,7 @@ export async function analyzeRepository(
         };
       }
 
+      rawContentsByPath.set(file.path, source);
       const parsed = parseCode(source, file.extension);
       if (parsed.parseError) {
         parseErrors += 1;
@@ -194,6 +210,15 @@ export async function analyzeRepository(
     files,
   });
 
+  searchIndex.set(
+    scanId,
+    files.map((file) => ({
+      path: file.path,
+      content: rawContentsByPath.get(file.path) ?? "",
+      symbols: file.symbols,
+    }))
+  );
+
   return {
     scanId,
     repository: repositoryName,
@@ -205,9 +230,29 @@ export async function analyzeRepository(
   };
 }
 
+async function computeStatFingerprint(
+  rootDirectory: string,
+  files: SourceFile[]
+): Promise<string> {
+  const hash = crypto.createHash("sha256");
+  const stats = await mapWithConcurrency(files, READ_CONCURRENCY, async (file) => {
+    try {
+      const st = await stat(path.resolve(rootDirectory, file.path));
+      return `${file.path}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+    } catch {
+      return `${file.path}:missing`;
+    }
+  });
+  for (const entry of stats) {
+    hash.update(entry);
+    hash.update("\n");
+  }
+  return `stat-${hash.digest("hex").slice(0, 12)}`;
+}
+
 /**
  * Returns a cached RepositoryAnalysis if (rootDirectory, workingTreeFingerprint) matches
- * a valid Git commit SHA in snapshotStore; otherwise runs analyzeRepository().
+ * in snapshotStore; otherwise runs analyzeRepository().
  */
 export async function getOrAnalyzeRepository(
   rootDirectory: string,
@@ -219,26 +264,33 @@ export async function getOrAnalyzeRepository(
       ? { commitSha: options.commitSha, branch: options.branch ?? "main" }
       : await getRepositoryFingerprint(rootDirectory);
 
-  if (fingerprint.commitSha && fingerprint.commitSha !== "HEAD") {
-    const cached = snapshotStore.getByFingerprint(
-      rootDirectory,
-      fingerprint.commitSha
-    );
-    if (cached) {
-      return {
-        scanId: cached.scanId,
-        repository: cached.repositoryName,
-        totalFiles: cached.summary.totalFiles,
-        files: cached.files,
-        graph: cached.graph,
-        summary: cached.summary,
-      };
-    }
+  let effectiveFingerprint = fingerprint.commitSha;
+  let preScannedFiles = options.preScannedFiles;
+
+  if (!effectiveFingerprint || effectiveFingerprint === "HEAD") {
+    preScannedFiles = preScannedFiles ?? (await scanRepository(rootDirectory));
+    effectiveFingerprint = await computeStatFingerprint(rootDirectory, preScannedFiles);
+  }
+
+  const cached = snapshotStore.getByFingerprint(
+    rootDirectory,
+    effectiveFingerprint
+  );
+  if (cached) {
+    return {
+      scanId: cached.scanId,
+      repository: cached.repositoryName,
+      totalFiles: cached.summary.totalFiles,
+      files: cached.files,
+      graph: cached.graph,
+      summary: cached.summary,
+    };
   }
 
   return analyzeRepository(rootDirectory, repositoryName, {
     ...options,
-    commitSha: fingerprint.commitSha,
+    commitSha: effectiveFingerprint,
     branch: fingerprint.branch,
+    preScannedFiles,
   });
 }

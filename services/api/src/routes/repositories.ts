@@ -2,17 +2,30 @@ import { Router, Request, Response } from 'express';
 import type { Repository, RepositoryRevision } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { scanRepository } from '../services/repositoryScanner.js';
-import { analyzeRepository } from '../services/repositoryAnalyzer.js';
+import { analyzeRepository, getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
 import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoService.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
 import { config } from '../config/index.js';
+import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 export const repositoriesRouter = Router();
+
+const analyzeLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 30,
+  keyPrefix: 'repo-analyze',
+});
+
+const cloneLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 10,
+  keyPrefix: 'repo-clone',
+});
 
 // Storage for dynamically registered repositories
 const registeredRepositories: Map<string, Repository> = new Map([
@@ -180,7 +193,7 @@ repositoriesRouter.post('/scan', async (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/analyze (AST + Dependency Graph Generator)
-repositoriesRouter.post('/analyze', async (req: Request, res: Response) => {
+repositoriesRouter.post('/analyze', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepository(req.body?.path);
 
@@ -191,7 +204,7 @@ repositoriesRouter.post('/analyze', async (req: Request, res: Response) => {
       return;
     }
 
-    const analysis = await analyzeRepository(
+    const analysis = await getOrAnalyzeRepository(
       resolved.rootDirectory,
       resolved.repository,
       {
@@ -208,7 +221,7 @@ repositoriesRouter.post('/analyze', async (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/clone-analyze (Hardened Remote GitHub Clone + AST Analysis)
-repositoriesRouter.post('/clone-analyze', async (req: Request, res: Response) => {
+repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res: Response) => {
   try {
     const cloned = await cloneRemoteRepository(req.body?.url);
     const resolved = await resolveRepository(cloned.id);
@@ -269,7 +282,7 @@ repositoriesRouter.post('/clone-analyze', async (req: Request, res: Response) =>
 });
 
 // POST /api/repositories/impact (Change-Impact Graph Traversal)
-repositoriesRouter.post('/impact', async (req: Request, res: Response) => {
+repositoriesRouter.post('/impact', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const { path: repositoryPath, file: changedFile } = req.body ?? {};
 
@@ -292,7 +305,7 @@ repositoriesRouter.post('/impact', async (req: Request, res: Response) => {
       return;
     }
 
-    const analysis = await analyzeRepository(
+    const analysis = await getOrAnalyzeRepository(
       resolved.rootDirectory,
       resolved.repository,
       {

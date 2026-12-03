@@ -134,7 +134,13 @@ function classifyVariable(declarator: Parser.SyntaxNode): CodeSymbol["kind"] {
 function extractClassMethods(
   classNode: Parser.SyntaxNode,
   className: string,
-  addSymbol: (name: string, kind: CodeSymbol["kind"], node: Parser.SyntaxNode) => void
+  isExported: boolean,
+  addSymbol: (
+    name: string,
+    kind: CodeSymbol["kind"],
+    node: Parser.SyntaxNode,
+    isExported: boolean
+  ) => void
 ): void {
   const body =
     classNode.childForFieldName("body") ??
@@ -158,12 +164,13 @@ function extractClassMethods(
       continue;
     }
 
-    addSymbol(`${className}.${methodNameNode.text}`, "function", member);
+    addSymbol(`${className}.${methodNameNode.text}`, "function", member, isExported);
   }
 }
 
 function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
   const symbols: CodeSymbol[] = [];
+  const exportedNames = new Set<string>();
 
   // Only inspect declarations directly inside the program,
   // unwrapping export statements when necessary.
@@ -172,23 +179,47 @@ function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
       continue;
     }
 
+    const isExported = topLevelNode.type === "export_statement";
     const isDefaultExport = isDefaultExportStatement(topLevelNode);
     const declaration = getDeclarationNode(topLevelNode);
 
     if (declaration === topLevelNode && topLevelNode.type === "export_statement") {
+      const hasSource = topLevelNode.namedChildren.some(
+        (child) => child.type === "string" || child.type === "string_fragment"
+      );
+      if (!hasSource) {
+        const exportClause = topLevelNode.namedChildren.find(
+          (child) => child.type === "export_clause"
+        );
+        if (exportClause) {
+          for (const spec of exportClause.namedChildren) {
+            const nameNode = spec.childForFieldName("name") ?? spec.namedChildren[0];
+            if (nameNode) {
+              exportedNames.add(nameNode.text);
+            }
+          }
+        } else if (isDefaultExport) {
+          const ident = topLevelNode.namedChildren.find((c) => c.type === "identifier");
+          if (ident) {
+            exportedNames.add(ident.text);
+          }
+        }
+      }
       continue;
     }
 
     const addSymbol = (
       name: string,
       kind: CodeSymbol["kind"],
-      node: Parser.SyntaxNode
+      node: Parser.SyntaxNode,
+      exported: boolean
     ) => {
       symbols.push({
         name,
         kind,
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
+        isExported: exported,
       });
     };
 
@@ -226,10 +257,10 @@ function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
             ? "type"
             : "function";
 
-      addSymbol(symbolName, kind, declaration);
+      addSymbol(symbolName, kind, declaration, isExported);
 
       if (isClass) {
-        extractClassMethods(declaration, symbolName, addSymbol);
+        extractClassMethods(declaration, symbolName, isExported, addSymbol);
       }
       continue;
     }
@@ -250,8 +281,17 @@ function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
         const names = collectBindingNames(nameNode);
 
         for (const name of names) {
-          addSymbol(name, kind, declarator);
+          addSymbol(name, kind, declarator, isExported);
         }
+      }
+    }
+  }
+
+  if (exportedNames.size > 0) {
+    for (const sym of symbols) {
+      const rootName = sym.name.split(".")[0];
+      if (exportedNames.has(sym.name) || exportedNames.has(rootName)) {
+        sym.isExported = true;
       }
     }
   }
@@ -356,7 +396,8 @@ function extractTsClassMethods(
   sourceFile: ts.SourceFile,
   classNode: ts.ClassLikeDeclaration,
   className: string,
-  addSymbol: (name: string, kind: CodeSymbol["kind"], node: ts.Node) => void
+  isExported: boolean,
+  addSymbol: (name: string, kind: CodeSymbol["kind"], node: ts.Node, isExported: boolean) => void
 ): void {
   for (const member of classNode.members) {
     if (
@@ -370,41 +411,61 @@ function extractTsClassMethods(
     if (!methodName) {
       continue;
     }
-    addSymbol(`${className}.${methodName}`, "function", member);
+    addSymbol(`${className}.${methodName}`, "function", member, isExported);
   }
 }
 
-function hasDefaultModifier(node: ts.Node): boolean {
+function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   if (!ts.canHaveModifiers(node)) {
     return false;
   }
   const modifiers = ts.getModifiers(node);
-  return Boolean(modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword));
+  return Boolean(modifiers?.some((m) => m.kind === kind));
+}
+
+function hasDefaultModifier(node: ts.Node): boolean {
+  return hasModifier(node, ts.SyntaxKind.DefaultKeyword);
+}
+
+function hasExportModifier(node: ts.Node): boolean {
+  return hasModifier(node, ts.SyntaxKind.ExportKeyword);
 }
 
 function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
   const symbols: CodeSymbol[] = [];
+  const exportedNames = new Set<string>();
 
-  const addSymbol = (name: string, kind: CodeSymbol["kind"], node: ts.Node) => {
+  const addSymbol = (
+    name: string,
+    kind: CodeSymbol["kind"],
+    node: ts.Node,
+    isExported: boolean
+  ) => {
     const { startLine, endLine } = getTsLineRange(sourceFile, node);
-    symbols.push({ name, kind, startLine, endLine });
+    symbols.push({ name, kind, startLine, endLine, isExported });
   };
 
   for (const stmt of sourceFile.statements) {
-    if (
-      ts.isImportDeclaration(stmt) ||
-      ts.isImportEqualsDeclaration(stmt) ||
-      ts.isExportDeclaration(stmt)
-    ) {
+    if (ts.isImportDeclaration(stmt) || ts.isImportEqualsDeclaration(stmt)) {
+      continue;
+    }
+
+    if (ts.isExportDeclaration(stmt)) {
+      if (!stmt.moduleSpecifier && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          exportedNames.add(el.propertyName?.text ?? el.name.text);
+        }
+      }
       continue;
     }
 
     const isDefault = hasDefaultModifier(stmt);
+    const isExported = hasExportModifier(stmt);
 
     if (ts.isFunctionDeclaration(stmt)) {
       const name = stmt.name?.text ?? (isDefault ? "default" : null);
       if (name) {
-        addSymbol(name, "function", stmt);
+        addSymbol(name, "function", stmt, isExported);
       }
       continue;
     }
@@ -412,19 +473,19 @@ function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
     if (ts.isClassDeclaration(stmt)) {
       const name = stmt.name?.text ?? (isDefault ? "default" : null);
       if (name) {
-        addSymbol(name, "class", stmt);
-        extractTsClassMethods(sourceFile, stmt, name, addSymbol);
+        addSymbol(name, "class", stmt, isExported);
+        extractTsClassMethods(sourceFile, stmt, name, isExported, addSymbol);
       }
       continue;
     }
 
     if (ts.isInterfaceDeclaration(stmt)) {
-      addSymbol(stmt.name.text, "interface", stmt);
+      addSymbol(stmt.name.text, "interface", stmt, isExported);
       continue;
     }
 
     if (ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt)) {
-      addSymbol(stmt.name.text, "type", stmt);
+      addSymbol(stmt.name.text, "type", stmt, isExported);
       continue;
     }
 
@@ -432,11 +493,13 @@ function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
       const expr = stmt.expression;
       if (ts.isFunctionExpression(expr) || ts.isArrowFunction(expr)) {
         const name = (ts.isFunctionExpression(expr) ? expr.name?.text : undefined) ?? "default";
-        addSymbol(name, "function", expr);
+        addSymbol(name, "function", expr, true);
       } else if (ts.isClassExpression(expr)) {
         const name = expr.name?.text ?? "default";
-        addSymbol(name, "class", expr);
-        extractTsClassMethods(sourceFile, expr, name, addSymbol);
+        addSymbol(name, "class", expr, true);
+        extractTsClassMethods(sourceFile, expr, name, true, addSymbol);
+      } else if (ts.isIdentifier(expr)) {
+        exportedNames.add(expr.text);
       }
       continue;
     }
@@ -451,8 +514,17 @@ function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
             : "variable";
 
         for (const name of collectTsBindingNames(decl.name)) {
-          addSymbol(name, kind, decl);
+          addSymbol(name, kind, decl, isExported);
         }
+      }
+    }
+  }
+
+  if (exportedNames.size > 0) {
+    for (const sym of symbols) {
+      const rootName = sym.name.split(".")[0];
+      if (exportedNames.has(sym.name) || exportedNames.has(rootName)) {
+        sym.isExported = true;
       }
     }
   }

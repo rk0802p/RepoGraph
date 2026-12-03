@@ -74,6 +74,7 @@ export interface SourceFile {
 }
 
 export type SymbolKind =
+  | 'module'
   | 'function'
   | 'method'
   | 'class'
@@ -319,6 +320,7 @@ export interface CodeSymbol {
   kind: 'function' | 'class' | 'interface' | 'type' | 'variable';
   startLine: number;
   endLine: number;
+  isExported?: boolean;
 }
 
 export interface CodeImport {
@@ -371,6 +373,8 @@ export interface DependencyEdge {
   resolutionMethod: 'ast_relative' | 'monorepo_workspace' | 'tsconfig_alias' | 'heuristic';
   confidence: 'observed' | 'likely' | 'uncertain';
   evidence: EdgeEvidence;
+  isTypeOnly?: boolean;
+  additionalEvidence?: EdgeEvidence[];
 }
 
 export interface DependencyGraph {
@@ -406,6 +410,7 @@ export interface ImpactedFile {
   relationship: 'direct' | 'transitive';
   dependencyChain: string[];
   importLine: number;
+  isTypeOnly?: boolean;
 }
 
 export interface ChangeImpactReport {
