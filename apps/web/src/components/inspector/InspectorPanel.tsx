@@ -454,7 +454,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
                 <div className="property-row">
                   <span className="prop-name">Parser</span>
-                  <span className="prop-value font-mono">{selectedFile.language} (Tree-sitter)</span>
+                  <span className="prop-value font-mono">
+                    {selectedFile.language} (
+                    {selectedFile.extension === ".py" || selectedFile.extension === ".go"
+                      ? "Regex adapter"
+                      : "Tree-sitter"}
+                    )
+                  </span>
                 </div>
                 <div className="property-row">
                   <span className="prop-name">Test File</span>

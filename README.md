@@ -181,7 +181,7 @@ All routes are mounted under `/api`:
 
 ## 6. Testing & Quality Verification
 
-Run all 68 unit, integration, security, and parser test suites across the monorepo:
+Run all 122 unit, integration, security, and parser tests across the monorepo:
 
 ```bash
 # Run full test suite
@@ -195,6 +195,9 @@ npm run lint
 
 # Run empirical performance benchmark
 npm run benchmark
+
+# Run self-analysis edge accuracy check (vs. TypeScript compiler resolution)
+npm run accuracy
 ```
 
 ---

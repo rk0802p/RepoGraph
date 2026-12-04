@@ -18,6 +18,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "benchmark": "tsx scripts/benchmark.ts",
+    "accuracy": "tsx scripts/edge-accuracy.ts",
     "repograph": "tsx services/api/src/cli.ts",
     "clean": "node -e \"const fs = require('node:fs'); for (const p of ['packages/shared-types/dist', 'services/api/dist', 'apps/web/dist', '.vercel']) fs.rmSync(p, { recursive: true, force: true });\""
   },
