@@ -14,8 +14,31 @@ interface EdgeMetrics {
   falseNegativeEdges: string[];
 }
 
+const JS_TS_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+]);
+
 function normalizePosix(p: string): string {
   return p.replace(/\\/g, "/");
+}
+
+function isTestPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  return (
+    lower.includes("/tests/") ||
+    lower.includes("/__tests__/") ||
+    lower.endsWith(".test.ts") ||
+    lower.endsWith(".test.tsx") ||
+    lower.endsWith(".spec.ts") ||
+    lower.endsWith(".spec.tsx")
+  );
 }
 
 function getCompilerGroundTruthEdges(
@@ -129,18 +152,32 @@ function computeMetrics(
 }
 
 async function main() {
-  const repoRoot = path.resolve(process.cwd());
-  const analysis = await analyzeRepository(repoRoot, "RepoGraph");
+  const targetArg = process.argv[2];
+  const repoRoot = path.resolve(targetArg ?? process.cwd());
+  const repoName = path.basename(repoRoot) || "RepoGraph";
+  const isSelfRepo = !targetArg;
+
+  const analysis = await analyzeRepository(repoRoot, repoName);
 
   const sourceFiles = analysis.files
-    .map((f) => normalizePosix(f.path))
-    .filter(
-      (p) =>
-        (p.startsWith("services/api/src/") ||
+    .map((f) => ({
+      path: normalizePosix(f.path),
+      ext: f.extension.toLowerCase(),
+    }))
+    .filter(({ path: p, ext }) => {
+      if (!JS_TS_EXTENSIONS.has(ext) || isTestPath(p)) {
+        return false;
+      }
+      if (isSelfRepo) {
+        return (
+          p.startsWith("services/api/src/") ||
           p.startsWith("apps/web/src/") ||
-          p.startsWith("packages/shared-types/src/")) &&
-        !p.includes("/tests/")
-    )
+          p.startsWith("packages/shared-types/src/")
+        );
+      }
+      return true;
+    })
+    .map(({ path: p }) => p)
     .sort();
 
   const sourceFileSet = new Set(sourceFiles);
@@ -166,9 +203,13 @@ async function main() {
 
   const metrics = computeMetrics(predictedEdges, groundTruthEdges);
 
-  console.log("RepoGraph Self-Analysis Edge Accuracy (vs. TypeScript Compiler Resolution)");
-  console.log("=========================================================================");
-  console.log(`Scope:             ${sourceFiles.length} non-test source files (api + web + shared-types)`);
+  console.log(
+    `${repoName} Edge Accuracy (vs. TypeScript Compiler Resolution)`
+  );
+  console.log("=".repeat(64));
+  console.log(`Target Root:       ${repoRoot}`);
+  console.log(`Total Repo Files:  ${analysis.files.length} (all supported languages)`);
+  console.log(`JS/TS Scope:       ${sourceFiles.length} non-test JS/TS/TSX files`);
   console.log(`Predicted Edges:   ${predictedEdges.size}`);
   console.log(`Ground Truth:      ${groundTruthEdges.size}`);
   console.log(`True Positives:    ${metrics.truePositives}`);
