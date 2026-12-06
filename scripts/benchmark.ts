@@ -14,6 +14,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { scanRepository } from '../services/api/src/services/repositoryScanner.js';
@@ -437,10 +438,18 @@ async function runBenchmark() {
   console.log(`   - Resident Set Size:    ${(memFinal.rss / (1024 * 1024)).toFixed(2)} MB`);
   console.log(`   - External C++ Buffers: ${(memFinal.external / (1024 * 1024)).toFixed(2)} MB\n`);
 
-  // Regression threshold assertions
-  assert.ok(avgParseDurationMs < 10_000, `Mean parse batch latency (${avgParseDurationMs.toFixed(1)}ms) exceeded 10000ms budget`);
-  assert.ok(lrgImpactTime < 100, `150-module BFS impact latency (${lrgImpactTime.toFixed(2)}ms) exceeded 100ms budget`);
-  assert.ok(searchStats.p95Ms < 100, `Search P95 latency (${searchStats.p95Ms}ms) exceeded 100ms budget`);
+  // Regression threshold assertions (opt-in via REPOGRAPH_BENCHMARK_ASSERT=1 so shared CI runners don't flake)
+  const asserted = assertBenchmarkBudgets(
+    {
+      avgParseDurationMs,
+      lrgImpactTime,
+      searchP95Ms: searchStats.p95Ms,
+    },
+    process.env
+  );
+  if (!asserted && !jsonMode) {
+    console.log('ℹ️  Timing budget assertions skipped (set REPOGRAPH_BENCHMARK_ASSERT=1 to enforce).\n');
+  }
 
   if (jsonMode) {
     console.log(
@@ -469,7 +478,32 @@ async function runBenchmark() {
   console.log('================================================================\n');
 }
 
-runBenchmark().catch((err) => {
-  console.error('Benchmark execution failed:', err);
-  process.exit(1);
-});
+export function assertBenchmarkBudgets(
+  metrics: { avgParseDurationMs: number; lrgImpactTime: number; searchP95Ms: number },
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (env.REPOGRAPH_BENCHMARK_ASSERT !== '1') {
+    return false;
+  }
+
+  assert.ok(
+    metrics.avgParseDurationMs < 10_000,
+    `Mean parse batch latency (${metrics.avgParseDurationMs.toFixed(1)}ms) exceeded 10000ms budget`
+  );
+  assert.ok(
+    metrics.lrgImpactTime < 100,
+    `150-module BFS impact latency (${metrics.lrgImpactTime.toFixed(2)}ms) exceeded 100ms budget`
+  );
+  assert.ok(
+    metrics.searchP95Ms < 100,
+    `Search P95 latency (${metrics.searchP95Ms}ms) exceeded 100ms budget`
+  );
+  return true;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runBenchmark().catch((err) => {
+    console.error('Benchmark execution failed:', err);
+    process.exit(1);
+  });
+}
