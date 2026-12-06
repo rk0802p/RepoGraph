@@ -8,7 +8,7 @@ import {
   buildCytoscapeElements,
   FOLDER_GROUPING_THRESHOLD,
 } from '../src/utils/graphElements.js';
-import { runLayoutWithSafeFit } from '../src/components/graph/graphLayouts.js';
+import { applyIncrementalFolderChange, runLayoutWithSafeFit } from '../src/components/graph/graphLayouts.js';
 
 cytoscape.use(dagre);
 
@@ -180,6 +180,163 @@ describe('PERF-04: buildCytoscapeElements', () => {
       const result = runLayoutWithSafeFit(cy, 'dagre', 40, 0.75);
       assert.equal(result.usedFallback, true);
       assert.equal(cy.nodes().length, 2000);
+    } finally {
+      cy.destroy();
+    }
+  });
+});
+
+function makeGroupedFixture(folderCount = 4, perFolder = 10) {
+  const nodes = [];
+  const edges = [];
+  const files: AnalyzedFile[] = [];
+  for (let f = 0; f < folderCount; f++) {
+    for (let i = 0; i < perFolder; i++) {
+      const id = `n-${f}-${i}`;
+      const filePath = `pkg_${f}/sub/mod_${i}.ts`;
+      nodes.push({ id, path: filePath, language: 'TypeScript', extension: '.ts' });
+      files.push({
+        path: filePath,
+        language: 'TypeScript',
+        extension: '.ts',
+        lines: 10,
+        sizeBytes: 100,
+        imports: [],
+        symbols: [],
+      });
+      if (i > 0) {
+        edges.push({
+          id: `e-${f}-${i}`,
+          source: id,
+          target: `n-${f}-${i - 1}`,
+          importSource: `./mod_${i - 1}`,
+          startLine: 1,
+          relationType: 'IMPORTS' as const,
+          resolutionMethod: 'ast_relative' as const,
+          confidence: 'observed' as const,
+        });
+      }
+    }
+  }
+  return { graph: { nodes, edges }, files };
+}
+
+describe('Incremental folder expand/collapse', () => {
+  it('replaces folder:<key> cluster node with folder-expanded parent on expand (ID collision case)', () => {
+    const { graph, files } = makeGroupedFixture(3, 5);
+    const collapsed = buildCytoscapeElements(graph, files, {
+      groupingThreshold: 10,
+      maxClusterSize: 6,
+      expandedFolders: new Set(),
+    });
+    const cy = cytoscape({ headless: true, elements: collapsed.elements });
+    try {
+      const cluster = cy.getElementById('folder:pkg_0');
+      assert.equal(cluster.hasClass('folder-cluster'), true);
+      assert.equal(cluster.data('isFolderCluster'), true);
+
+      const nextExpanded = new Set(['pkg_0']);
+      const expanded = buildCytoscapeElements(graph, files, {
+        groupingThreshold: 10,
+        maxClusterSize: 6,
+        expandedFolders: nextExpanded,
+      });
+
+      applyIncrementalFolderChange(cy, expanded.elements, new Set(), nextExpanded, 'dagre');
+
+      const parentNode = cy.getElementById('folder:pkg_0');
+      assert.equal(parentNode.length, 1);
+      assert.equal(parentNode.hasClass('folder-expanded'), true);
+      assert.equal(parentNode.hasClass('folder-cluster'), false);
+      assert.equal(parentNode.data('isFolderExpanded'), true);
+      assert.equal(parentNode.data('isFolderCluster'), undefined);
+      assert.equal(cy.nodes('.folder-expanded').length, 1);
+      assert.equal(parentNode.children().length, 5);
+    } finally {
+      cy.destroy();
+    }
+  });
+
+  it('restores collapsed cluster node when collapsing after expand without destroying cy', () => {
+    const { graph, files } = makeGroupedFixture(3, 5);
+    const expandedSet = new Set(['pkg_0']);
+    const collapsed = buildCytoscapeElements(graph, files, {
+      groupingThreshold: 10,
+      maxClusterSize: 6,
+      expandedFolders: new Set(),
+    });
+    const expanded = buildCytoscapeElements(graph, files, {
+      groupingThreshold: 10,
+      maxClusterSize: 6,
+      expandedFolders: expandedSet,
+    });
+
+    const cy = cytoscape({ headless: true, elements: collapsed.elements });
+    try {
+      applyIncrementalFolderChange(cy, expanded.elements, new Set(), expandedSet, 'dagre');
+      assert.equal(cy.nodes('.folder-expanded').length, 1);
+      assert.equal(cy.getElementById('n-0-0').length, 1);
+
+      applyIncrementalFolderChange(cy, collapsed.elements, expandedSet, new Set(), 'dagre');
+      assert.equal(cy.destroyed(), false);
+      assert.equal(cy.nodes('.folder-expanded').length, 0);
+      assert.equal(cy.nodes('.folder-cluster').length, 3);
+      assert.equal(cy.getElementById('n-0-0').length, 0);
+      const restored = cy.getElementById('folder:pkg_0');
+      assert.equal(restored.hasClass('folder-cluster'), true);
+      assert.equal(restored.data('isFolderCluster'), true);
+    } finally {
+      cy.destroy();
+    }
+  });
+
+  it('supports expanding two folders sequentially while preserving unaffected clusters', () => {
+    const { graph, files } = makeGroupedFixture(3, 4);
+    const s0 = new Set<string>();
+    const s1 = new Set(['pkg_0']);
+    const s2 = new Set(['pkg_0', 'pkg_1']);
+
+    const e0 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 5, expandedFolders: s0 });
+    const e1 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 5, expandedFolders: s1 });
+    const e2 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 5, expandedFolders: s2 });
+
+    const cy = cytoscape({ headless: true, elements: e0.elements });
+    try {
+      cy.getElementById('folder:pkg_2').position({ x: 777, y: 888 });
+
+      applyIncrementalFolderChange(cy, e1.elements, s0, s1, 'dagre');
+      applyIncrementalFolderChange(cy, e2.elements, s1, s2, 'dagre');
+
+      assert.equal(cy.nodes('.folder-expanded').length, 2);
+      assert.equal(cy.nodes('.folder-cluster').length, 1);
+      assert.equal(cy.getElementById('n-0-0').length, 1);
+      assert.equal(cy.getElementById('n-1-0').length, 1);
+      assert.deepEqual(cy.getElementById('folder:pkg_2').position(), { x: 777, y: 888 });
+    } finally {
+      cy.destroy();
+    }
+  });
+
+  it('returns to exact initial cluster state after expanding and collapsing the same folder', () => {
+    const { graph, files } = makeGroupedFixture(3, 5);
+    const s0 = new Set<string>();
+    const s1 = new Set(['pkg_1']);
+    const e0 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 6, expandedFolders: s0 });
+    const e1 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 6, expandedFolders: s1 });
+
+    const cy = cytoscape({ headless: true, elements: e0.elements });
+    try {
+      cy.getElementById('folder:pkg_1').position({ x: 320, y: 240 });
+      const initialCount = cy.elements().length;
+
+      applyIncrementalFolderChange(cy, e1.elements, s0, s1, 'dagre');
+      assert.ok(cy.elements().length > initialCount);
+
+      applyIncrementalFolderChange(cy, e0.elements, s1, s0, 'dagre');
+      assert.equal(cy.destroyed(), false);
+      assert.equal(cy.elements().length, initialCount);
+      assert.equal(cy.nodes('.folder-cluster').length, 3);
+      assert.equal(cy.nodes('.folder-expanded').length, 0);
     } finally {
       cy.destroy();
     }

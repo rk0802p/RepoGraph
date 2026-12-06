@@ -7,6 +7,11 @@ import {
 } from "lucide-react";
 import type { AnalyzedFile } from "../../api";
 import { isTestFile } from "@repograph/shared-types";
+import {
+  collectDefaultCollapsedFolders,
+  expandAncestorsForFile,
+  expandAncestorsForSearch,
+} from "./fileTreeState";
 
 export interface FileTreeProps {
   files: AnalyzedFile[];
@@ -58,18 +63,6 @@ function getLanguageBadge(ext: string): { label: string; badgeClass: string } {
   }
 }
 
-function collectDefaultCollapsedFolders(files: AnalyzedFile[]): Set<string> {
-  if (files.length <= 200) return new Set();
-  const folders = new Set<string>();
-  for (const f of files) {
-    const parts = f.path.replace(/\\/g, "/").split("/");
-    for (let i = 1; i < parts.length; i++) {
-      folders.add(parts.slice(0, i).join("/"));
-    }
-  }
-  return folders;
-}
-
 export const FileTree: React.FC<FileTreeProps> = ({
   files,
   selectedFile,
@@ -95,17 +88,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
 
   useEffect(() => {
     if (!selectedFile) return;
-    const parts = selectedFile.path.replace(/\\/g, "/").split("/");
-    if (parts.length <= 1) return;
-    setCollapsedFolders((prev) => {
-      let changed = false;
-      const next = new Set(prev);
-      for (let i = 1; i < parts.length; i++) {
-        const ancestor = parts.slice(0, i).join("/");
-        if (next.delete(ancestor)) changed = true;
-      }
-      return changed ? next : prev;
-    });
+    setCollapsedFolders((prev) => expandAncestorsForFile(prev, selectedFile.path));
   }, [selectedFile]);
 
   // 1. Filter files by language, test toggle, and search query (file path + AST symbols)
@@ -165,13 +148,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         preSearchCollapsedFolders.current = new Set(collapsedFolders);
       }
       // Expand matching parent directories by removing them from collapsed set
-      setCollapsedFolders((prev) => {
-        const next = new Set(prev);
-        for (const folder of autoExpandedFolders) {
-          next.delete(folder);
-        }
-        return next;
-      });
+      setCollapsedFolders((prev) => expandAncestorsForSearch(prev, autoExpandedFolders));
     } else {
       // Search is cleared: restore pre-search state
       if (preSearchCollapsedFolders.current !== null) {

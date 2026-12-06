@@ -388,3 +388,153 @@ export function runClusterLayoutOffMainThread(
     };
   }
 }
+
+/**
+ * Incrementally applies folder expand/collapse diffs on an existing Cytoscape
+ * instance without calling cy.destroy() or re-laying out unaffected clusters.
+ */
+export function applyIncrementalFolderChange(
+  cy: Core,
+  desiredElements: cytoscape.ElementDefinition[],
+  prevExpanded: Set<string>,
+  nextExpanded: Set<string>,
+  layoutName: GraphLayoutName,
+  options: {
+    padding?: number;
+    minReadableZoom?: number;
+    onProgress?: (running: boolean) => void;
+  } = {}
+): (() => void) | undefined {
+  if (cy.destroyed()) return undefined;
+
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const k of nextExpanded) {
+    if (!prevExpanded.has(k)) added.push(k);
+  }
+  for (const k of prevExpanded) {
+    if (!nextExpanded.has(k)) removed.push(k);
+  }
+  if (added.length === 0 && removed.length === 0) return undefined;
+
+  const desiredIds = new Set<string>();
+  for (const el of desiredElements) {
+    if (el.data?.id) desiredIds.add(el.data.id);
+  }
+
+  // Single-cluster expand: preserve rest of graph and lay out only this cluster
+  if (added.length === 1 && removed.length === 0) {
+    const targetFolder = added[0];
+    const clusterNode = cy.getElementById(`folder:${targetFolder}`);
+    const centerPos =
+      clusterNode.length > 0 ? { ...clusterNode.position() } : { x: 0, y: 0 };
+
+    const addedNodeIds = new Set<string>();
+    const addedNodes: cytoscape.ElementDefinition[] = [];
+    const toAddNodes: cytoscape.ElementDefinition[] = [];
+    const toAddEdges: cytoscape.ElementDefinition[] = [];
+
+    cy.batch(() => {
+      if (clusterNode.length > 0) {
+        clusterNode.remove();
+      }
+      cy.elements()
+        .filter((el) => !desiredIds.has(el.id()))
+        .remove();
+
+      for (const el of desiredElements) {
+        const id = el.data?.id;
+        if (!id || cy.getElementById(id).length > 0) continue;
+        const isNode = !("source" in el.data);
+        if (isNode) {
+          addedNodeIds.add(id);
+          addedNodes.push(el);
+          toAddNodes.push({ ...el, position: { ...centerPos } });
+        } else {
+          toAddEdges.push(el);
+        }
+      }
+      if (toAddNodes.length > 0) cy.add(toAddNodes);
+      if (toAddEdges.length > 0) cy.add(toAddEdges);
+    });
+
+    const clusterEdges = desiredElements.filter((el) => {
+      if (!("source" in el.data)) return false;
+      return (
+        addedNodeIds.has(String(el.data.source)) &&
+        addedNodeIds.has(String(el.data.target))
+      );
+    });
+
+    return runClusterLayoutOffMainThread(
+      cy,
+      [...addedNodes, ...clusterEdges],
+      centerPos,
+      layoutName,
+      { onProgress: options.onProgress }
+    );
+  }
+
+  // Single-cluster collapse: swap expanded group back to collapsed node at same center
+  if (added.length === 0 && removed.length === 1) {
+    const targetFolder = removed[0];
+    const expandedParent = cy.getElementById(`folder:${targetFolder}`);
+    const centerPos =
+      expandedParent.length > 0 ? { ...expandedParent.position() } : { x: 0, y: 0 };
+
+    cy.batch(() => {
+      if (expandedParent.length > 0) {
+        expandedParent.remove();
+      }
+      cy.elements()
+        .filter((el) => !desiredIds.has(el.id()))
+        .remove();
+
+      const toAddNodes: cytoscape.ElementDefinition[] = [];
+      const toAddEdges: cytoscape.ElementDefinition[] = [];
+      for (const el of desiredElements) {
+        const id = el.data?.id;
+        if (!id || cy.getElementById(id).length > 0) continue;
+        const isNode = !("source" in el.data);
+        if (isNode) {
+          toAddNodes.push({ ...el, position: { ...centerPos } });
+        } else {
+          toAddEdges.push(el);
+        }
+      }
+      if (toAddNodes.length > 0) cy.add(toAddNodes);
+      if (toAddEdges.length > 0) cy.add(toAddEdges);
+    });
+    return undefined;
+  }
+
+  // Multi-folder toggle (e.g. Expand all / Collapse all): reuse cy instance via batch diff
+  cy.batch(() => {
+    for (const folderKey of [...added, ...removed]) {
+      const existingFolder = cy.getElementById(`folder:${folderKey}`);
+      if (existingFolder.length > 0) existingFolder.remove();
+    }
+    cy.elements()
+      .filter((el) => !desiredIds.has(el.id()))
+      .remove();
+    const toAddNodes: cytoscape.ElementDefinition[] = [];
+    const toAddEdges: cytoscape.ElementDefinition[] = [];
+    for (const el of desiredElements) {
+      const id = el.data?.id;
+      if (!id || cy.getElementById(id).length > 0) continue;
+      if (!("source" in el.data)) {
+        toAddNodes.push(el);
+      } else {
+        toAddEdges.push(el);
+      }
+    }
+    if (toAddNodes.length > 0) cy.add(toAddNodes);
+    if (toAddEdges.length > 0) cy.add(toAddEdges);
+  });
+
+  return runLayoutOffMainThread(cy, desiredElements, layoutName, {
+    padding: options.padding ?? 40,
+    minReadableZoom: options.minReadableZoom ?? DEFAULT_MIN_READABLE_ZOOM,
+    onProgress: options.onProgress,
+  });
+}
