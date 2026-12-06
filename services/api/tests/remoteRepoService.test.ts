@@ -88,6 +88,33 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.equal(withGit.owner, 'vercel');
     assert.equal(withGit.repo, 'next.js');
     assert.equal(withGit.canonicalUrl, 'https://github.com/vercel/next.js');
+
+    const withSpaces = validateGitHubRepoUrl('  https://github.com/owner/repo  ');
+    assert.equal(withSpaces.canonicalUrl, 'https://github.com/owner/repo');
+
+    const withPunct = validateGitHubRepoUrl('https://github.com/my.owner_1-a/my.repo_2-b');
+    assert.equal(withPunct.owner, 'my.owner_1-a');
+    assert.equal(withPunct.repo, 'my.repo_2-b');
+    assert.equal(withPunct.canonicalUrl, 'https://github.com/my.owner_1-a/my.repo_2-b');
+  });
+
+  it('gives specific error messages for trailing slashes, profile URLs, /tree/, /blob/, and www.github.com', () => {
+    const cases: Array<[string, RegExp, number]> = [
+      ['https://github.com/owner/repo/', /trailing slash/i, 400],
+      ['https://github.com/owner', /profile URL/i, 400],
+      ['https://github.com/owner/repo/tree/main', /branch or file link/i, 400],
+      ['https://github.com/owner/repo/blob/main/README.md', /branch or file link/i, 400],
+      ['https://www.github.com/owner/repo', /without "www\."/i, 403],
+    ];
+    for (const [url, pattern, status] of cases) {
+      assert.throws(
+        () => validateGitHubRepoUrl(url),
+        (err: unknown) => {
+          const e = err as { message: string; statusCode: number };
+          return e.statusCode === status && pattern.test(e.message);
+        }
+      );
+    }
   });
 
   it('rejects disallowed protocols, localhost, private IPs, and command-injection payloads via HTTP 400/403', async () => {

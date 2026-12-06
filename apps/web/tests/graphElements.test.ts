@@ -8,7 +8,11 @@ import {
   buildCytoscapeElements,
   FOLDER_GROUPING_THRESHOLD,
 } from '../src/utils/graphElements.js';
-import { applyIncrementalFolderChange, runLayoutWithSafeFit } from '../src/components/graph/graphLayouts.js';
+import {
+  applyIncrementalFolderChange,
+  runLayoutOffMainThread,
+  runLayoutWithSafeFit,
+} from '../src/components/graph/graphLayouts.js';
 
 cytoscape.use(dagre);
 
@@ -337,6 +341,115 @@ describe('Incremental folder expand/collapse', () => {
       assert.equal(cy.elements().length, initialCount);
       assert.equal(cy.nodes('.folder-cluster').length, 3);
       assert.equal(cy.nodes('.folder-expanded').length, 0);
+    } finally {
+      cy.destroy();
+    }
+  });
+
+  it('gives all nodes distinct positions after Expand all even if an earlier layout worker response arrives late', () => {
+    const { graph, files } = makeGroupedFixture(3, 5);
+    const s0 = new Set<string>();
+    const sAll = new Set(['pkg_0', 'pkg_1', 'pkg_2']);
+    const e0 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 6, expandedFolders: s0 });
+    const eAll = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 6, expandedFolders: sAll });
+
+    const listeners = new Set<(ev: { data: unknown }) => void>();
+    const posted: Array<{ requestId: number; elements: cytoscape.ElementDefinition[] }> = [];
+    const origWorker = (globalThis as { Worker?: unknown }).Worker;
+    class FakeWorker {
+      addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') listeners.add(fn);
+      }
+      removeEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') listeners.delete(fn);
+      }
+      postMessage(msg: { requestId: number; elements: cytoscape.ElementDefinition[] }) {
+        posted.push(msg);
+      }
+    }
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+
+    const progressEvents: boolean[] = [];
+    const cy = cytoscape({ headless: true, elements: e0.elements });
+    try {
+      // 1. Initial layout starts (request 1)
+      runLayoutOffMainThread(cy, e0.elements, 'dagre', {
+        onProgress: (r) => progressEvents.push(r),
+      });
+      // 2. Expand all starts before request 1 finishes (request 2)
+      applyIncrementalFolderChange(cy, eAll.elements, s0, sAll, 'dagre', {
+        onProgress: (r) => progressEvents.push(r),
+      });
+      assert.equal(posted.length, 2);
+
+      const req1 = posted[0];
+      const req2 = posted[1];
+
+      // 3. Stale request 1 finishes late with only collapsed folder positions
+      const stalePositions: Record<string, { x: number; y: number }> = {
+        'folder:pkg_0': { x: 10, y: 10 },
+        'folder:pkg_1': { x: 20, y: 20 },
+        'folder:pkg_2': { x: 30, y: 30 },
+      };
+      for (const fn of [...listeners]) {
+        fn({ data: { requestId: req1.requestId, positions: stalePositions } });
+      }
+      // Must NOT have cleared isLayoutRunning to false yet
+      assert.equal(progressEvents[progressEvents.length - 1], true);
+
+      // 4. Active request 2 finishes with distinct positions for all expanded nodes
+      const activePositions: Record<string, { x: number; y: number }> = {};
+      let idx = 0;
+      for (const el of req2.elements) {
+        if (el.data?.id && !('source' in el.data)) {
+          idx++;
+          activePositions[el.data.id] = { x: idx * 60, y: (idx % 4) * 50 };
+        }
+      }
+      for (const fn of [...listeners]) {
+        fn({ data: { requestId: req2.requestId, positions: activePositions } });
+      }
+
+      assert.equal(progressEvents[progressEvents.length - 1], false);
+      const leafNodes = cy.nodes().filter((n) => !n.isParent());
+      assert.equal(leafNodes.length, 15);
+      const uniqueCoords = new Set(
+        leafNodes.map((n) => `${Math.round(n.position().x)},${Math.round(n.position().y)}`)
+      );
+      assert.equal(uniqueCoords.size, 15);
+    } finally {
+      cy.destroy();
+      if (origWorker === undefined) {
+        delete (globalThis as { Worker?: unknown }).Worker;
+      } else {
+        (globalThis as { Worker?: unknown }).Worker = origWorker;
+      }
+    }
+  });
+
+  it('preserves unaffected cluster positions and collapsed cluster center across expand and collapse', () => {
+    const { graph, files } = makeGroupedFixture(3, 4);
+    const s0 = new Set<string>();
+    const s1 = new Set(['pkg_0']);
+    const e0 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 5, expandedFolders: s0 });
+    const e1 = buildCytoscapeElements(graph, files, { groupingThreshold: 10, maxClusterSize: 5, expandedFolders: s1 });
+
+    const cy = cytoscape({ headless: true, elements: e0.elements });
+    try {
+      cy.getElementById('folder:pkg_0').position({ x: 150, y: 200 });
+      cy.getElementById('folder:pkg_1').position({ x: 550, y: 200 });
+      cy.getElementById('folder:pkg_2').position({ x: 950, y: 200 });
+
+      applyIncrementalFolderChange(cy, e1.elements, s0, s1, 'dagre');
+      assert.deepEqual(cy.getElementById('folder:pkg_1').position(), { x: 550, y: 200 });
+      assert.deepEqual(cy.getElementById('folder:pkg_2').position(), { x: 950, y: 200 });
+
+      const parentCenter = { ...cy.getElementById('folder:pkg_0').position() };
+      applyIncrementalFolderChange(cy, e0.elements, s1, s0, 'dagre');
+
+      assert.deepEqual(cy.getElementById('folder:pkg_1').position(), { x: 550, y: 200 });
+      assert.deepEqual(cy.getElementById('folder:pkg_2').position(), { x: 950, y: 200 });
+      assert.deepEqual(cy.getElementById('folder:pkg_0').position(), parentCenter);
     } finally {
       cy.destroy();
     }

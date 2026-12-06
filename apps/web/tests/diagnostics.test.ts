@@ -7,13 +7,24 @@ import {
 } from "../src/api.js";
 
 describe("Web API Client Helpers & Diagnostics Contract", () => {
-  it("validateGitHubUrlClient accepts valid GitHub URLs and rejects unsafe inputs", () => {
-    assert.equal(validateGitHubUrlClient("https://github.com/rk0802p/RepoGraph"), null);
-    assert.equal(validateGitHubUrlClient("https://github.com/rk0802p/RepoGraph.git"), null);
+  it("validateGitHubUrlClient accepts valid GitHub URLs and returns specific errors for invalid inputs", () => {
+    // Accepted inputs
+    assert.equal(validateGitHubUrlClient("https://github.com/owner/repo"), null);
+    assert.equal(validateGitHubUrlClient("https://github.com/owner/repo.git"), null);
+    assert.equal(validateGitHubUrlClient("  https://github.com/owner/repo  "), null);
+    assert.equal(validateGitHubUrlClient("https://github.com/my.owner_1-a/my.repo_2-b"), null);
+
+    // Specific, actionable rejections
     assert.notEqual(validateGitHubUrlClient(""), null);
     assert.notEqual(validateGitHubUrlClient("http://github.com/a/b"), null);
     assert.notEqual(validateGitHubUrlClient("https://evil.com/a/b"), null);
     assert.notEqual(validateGitHubUrlClient("https://github.com/a/b;rm -rf /"), null);
+
+    assert.match(validateGitHubUrlClient("https://github.com/owner/repo/") ?? "", /trailing slash/i);
+    assert.match(validateGitHubUrlClient("https://github.com/owner") ?? "", /profile URL/i);
+    assert.match(validateGitHubUrlClient("https://github.com/owner/repo/tree/main") ?? "", /branch or file link/i);
+    assert.match(validateGitHubUrlClient("https://github.com/owner/repo/blob/main/README.md") ?? "", /branch or file link/i);
+    assert.match(validateGitHubUrlClient("https://www.github.com/owner/repo") ?? "", /without "www\."/i);
   });
 
   it("formats impact report markdown with chain arrows and supports GraphDiagnosticsResponse shape", () => {

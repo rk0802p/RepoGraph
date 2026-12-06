@@ -155,6 +155,10 @@ npm run dev:web
 
 Open your browser at **[http://localhost:5173](http://localhost:5173)**.
 
+### Troubleshooting
+
+- **`API request failed: 500` or stuck on `Scanning repository...` in local dev:** The API binds to `127.0.0.1` by default (`HOST=127.0.0.1`), so `http://[::1]:3000` is not listening. `apps/web/vite.config.ts` proxies `/api` to `http://127.0.0.1:3000` (rather than `http://localhost:3000`, which can resolve to `::1` first and return `ECONNREFUSED`). If you override `HOST` or `PORT`, ensure your proxy target matches.
+
 ---
 
 ## 5. API Reference

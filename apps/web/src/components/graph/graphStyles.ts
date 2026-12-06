@@ -271,39 +271,26 @@ export function getGraphStyles(
     // 8. EDGES
     {
       selector: "edge",
-      style: largeGraph
-        ? {
-            width: 1,
-            "line-color": p.edgeDefault,
-            "target-arrow-shape": "none",
-            "curve-style": "haystack",
-            opacity: 0.6,
-          }
-        : {
-            width: 1.5,
-            "line-color": p.edgeDefault,
-            "target-arrow-color": p.edgeDefault,
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-            "arrow-scale": 0.85,
-            opacity: 0.85,
-            "line-cap": "round",
-          },
+      style: {
+        width: 1.5,
+        "line-color": p.edgeDefault,
+        "target-arrow-color": p.edgeDefault,
+        "target-arrow-shape": "triangle",
+        "curve-style": "bezier",
+        "arrow-scale": 0.85,
+        opacity: 0.85,
+        "line-cap": "round",
+      },
     },
     {
       selector: "edge.edge-cross-pkg",
-      style: largeGraph
-        ? {
-            width: 1.25,
-            "line-color": p.edgeCrossPkg,
-          }
-        : {
-            "line-style": "dashed",
-            "line-dash-pattern": [6, 3],
-            width: 1.75,
-            "line-color": p.edgeCrossPkg,
-            "target-arrow-color": p.edgeCrossPkg,
-          },
+      style: {
+        "line-style": "dashed",
+        "line-dash-pattern": [6, 3],
+        width: 1.75,
+        "line-color": p.edgeCrossPkg,
+        "target-arrow-color": p.edgeCrossPkg,
+      },
     },
     {
       selector: "edge:selected, edge.edge-outgoing",
