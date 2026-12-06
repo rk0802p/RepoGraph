@@ -341,5 +341,37 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
         opacity: 0.1,
       },
     },
+    {
+      selector: "node.folder-cluster",
+      style: {
+        shape: "round-rectangle",
+        width: 170,
+        height: 44,
+        "border-width": 2,
+        "border-style": "dashed",
+        "font-weight": 600,
+      },
+    },
+    {
+      selector: "node.folder-expanded",
+      style: {
+        shape: "round-rectangle",
+        "background-opacity": 0.08,
+        "border-style": "dashed",
+        "border-width": 1.5,
+        "text-valign": "top",
+        "text-margin-y": -6,
+        "font-weight": 600,
+        padding: "16px",
+      },
+    },
+    {
+      selector: "edge.folder-edge",
+      style: {
+        "line-style": "dashed",
+        width: 1.8,
+        opacity: 0.75,
+      },
+    },
   ];
 }

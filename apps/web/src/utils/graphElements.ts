@@ -1,10 +1,20 @@
 import type cytoscape from "cytoscape";
 import type { AnalyzedFile, DependencyGraph } from "@repograph/shared-types";
 
+export const FOLDER_GROUPING_THRESHOLD = 500;
+
 export interface BuiltGraphElements {
   elements: cytoscape.ElementDefinition[];
   signature: string;
   fileByPath: Map<string, AnalyzedFile>;
+  isGrouped: boolean;
+  folderCount: number;
+  visibleNodeCount: number;
+}
+
+export interface BuildGraphElementsOptions {
+  expandedFolders?: Set<string>;
+  groupingThreshold?: number;
 }
 
 function getFileBaseName(filePath: string): string {
@@ -12,13 +22,27 @@ function getFileBaseName(filePath: string): string {
 }
 
 /**
- * Builds Cytoscape node/edge definitions in O(N + E) using a Map lookup
- * and computes a structural signature so Cytoscape is not rebuilt when
- * parent state re-renders with identical graph elements.
+ * Derives a compact folder group key (up to 2 directory segments) for a repo path.
+ */
+export function getFolderGroupKey(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  if (lastSlash <= 0) return "(root)";
+  const dir = normalized.slice(0, lastSlash);
+  const parts = dir.split("/").filter(Boolean);
+  if (parts.length === 0) return "(root)";
+  return parts.slice(0, 2).join("/");
+}
+
+/**
+ * Builds Cytoscape node/edge definitions in O(N + E) using a Map lookup.
+ * When `graphData.nodes.length > groupingThreshold` (default 500), collapses
+ * folders by default and expands only folders in `expandedFolders`.
  */
 export function buildCytoscapeElements(
   graphData: DependencyGraph | null | undefined,
-  files: AnalyzedFile[]
+  files: AnalyzedFile[],
+  options: BuildGraphElementsOptions = {}
 ): BuiltGraphElements {
   const fileByPath = new Map<string, AnalyzedFile>();
   for (const file of files) {
@@ -26,8 +50,19 @@ export function buildCytoscapeElements(
   }
 
   if (!graphData || graphData.nodes.length === 0) {
-    return { elements: [], signature: "", fileByPath };
+    return {
+      elements: [],
+      signature: "",
+      fileByPath,
+      isGrouped: false,
+      folderCount: 0,
+      visibleNodeCount: 0,
+    };
   }
+
+  const threshold = options.groupingThreshold ?? FOLDER_GROUPING_THRESHOLD;
+  const expandedFolders = options.expandedFolders ?? new Set<string>();
+  const isGrouped = graphData.nodes.length > threshold;
 
   // FNV-1a 32-bit hash for fast, deterministic structural equality
   let hash = 0x811c9dc5;
@@ -40,65 +75,229 @@ export function buildCytoscapeElements(
     hash = Math.imul(hash, 0x01000193);
   };
 
-  const nodes: cytoscape.ElementDefinition[] = new Array(graphData.nodes.length);
-  for (let i = 0; i < graphData.nodes.length; i += 1) {
-    const node = graphData.nodes[i];
-    const fileObj = fileByPath.get(node.path);
-    const symbolCount = fileObj?.symbols.length ?? 0;
-    const baseName = getFileBaseName(node.path);
+  if (!isGrouped) {
+    const nodes: cytoscape.ElementDefinition[] = new Array(graphData.nodes.length);
+    for (let i = 0; i < graphData.nodes.length; i += 1) {
+      const node = graphData.nodes[i];
+      const fileObj = fileByPath.get(node.path);
+      const symbolCount = fileObj?.symbols.length ?? 0;
+      const baseName = getFileBaseName(node.path);
 
-    mix(node.id);
-    mix(node.path);
-    mix(node.language);
-    mix(String(symbolCount));
+      mix(node.id);
+      mix(node.path);
+      mix(node.language);
+      mix(String(symbolCount));
 
-    nodes[i] = {
-      data: {
-        id: node.id,
-        label: baseName,
-        fullPath: node.path,
-        language: node.language,
-        extension: node.extension,
-        symbolCount,
-      },
+      nodes[i] = {
+        data: {
+          id: node.id,
+          label: baseName,
+          fullPath: node.path,
+          language: node.language,
+          extension: node.extension,
+          symbolCount,
+        },
+      };
+    }
+
+    const edges: cytoscape.ElementDefinition[] = new Array(graphData.edges.length);
+    for (let i = 0; i < graphData.edges.length; i += 1) {
+      const edge = graphData.edges[i];
+      const id = edge.id || `edge-${i}`;
+      const relationType = edge.relationType || "IMPORTS";
+      const resolutionMethod = edge.resolutionMethod || "ast_relative";
+
+      mix(id);
+      mix(edge.source);
+      mix(edge.target);
+      mix(edge.importSource);
+      mix(String(edge.startLine));
+      mix(relationType);
+      mix(resolutionMethod);
+
+      edges[i] = {
+        data: {
+          id,
+          source: edge.source,
+          target: edge.target,
+          importSource: edge.importSource,
+          startLine: edge.startLine,
+          relationType,
+          resolutionMethod,
+          confidence: edge.confidence || "observed",
+        },
+        classes: resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
+      };
+    }
+
+    const signature = `flat:${graphData.nodes.length}:${graphData.edges.length}:${(hash >>> 0).toString(16)}`;
+    return {
+      elements: [...nodes, ...edges],
+      signature,
+      fileByPath,
+      isGrouped: false,
+      folderCount: 0,
+      visibleNodeCount: nodes.length,
     };
   }
 
-  const edges: cytoscape.ElementDefinition[] = new Array(graphData.edges.length);
+  // Grouped mode (> 500 nodes): collapse folders by default, expand only those in expandedFolders
+  const folderNodes = new Map<string, typeof graphData.nodes>();
+  const nodeIdToFolder = new Map<string, string>();
+  for (const node of graphData.nodes) {
+    const folderKey = getFolderGroupKey(node.path);
+    nodeIdToFolder.set(node.id, folderKey);
+    let bucket = folderNodes.get(folderKey);
+    if (!bucket) {
+      bucket = [];
+      folderNodes.set(folderKey, bucket);
+    }
+    bucket.push(node);
+  }
+
+  const elements: cytoscape.ElementDefinition[] = [];
+  let visibleNodeCount = 0;
+
+  for (const [folderKey, members] of folderNodes.entries()) {
+    const folderId = `folder:${folderKey}`;
+    const isExpanded = expandedFolders.has(folderKey);
+    let totalSymbols = 0;
+    const langCounts = new Map<string, number>();
+
+    for (const m of members) {
+      const f = fileByPath.get(m.path);
+      totalSymbols += f?.symbols.length ?? 0;
+      langCounts.set(m.language, (langCounts.get(m.language) ?? 0) + 1);
+    }
+
+    let dominantLanguage = "TypeScript";
+    let maxLangCount = -1;
+    for (const [lang, cnt] of langCounts.entries()) {
+      if (cnt > maxLangCount) {
+        maxLangCount = cnt;
+        dominantLanguage = lang;
+      }
+    }
+
+    if (!isExpanded) {
+      mix(folderId);
+      mix(`collapsed:${members.length}:${totalSymbols}`);
+      visibleNodeCount += 1;
+      elements.push({
+        data: {
+          id: folderId,
+          label: `${folderKey} (${members.length})`,
+          folderKey,
+          isFolderCluster: true,
+          fileCount: members.length,
+          symbolCount: totalSymbols,
+          language: dominantLanguage,
+        },
+        classes: "folder-cluster",
+      });
+    } else {
+      mix(folderId);
+      mix(`expanded:${members.length}`);
+      elements.push({
+        data: {
+          id: folderId,
+          label: `${folderKey} (${members.length})`,
+          folderKey,
+          isFolderExpanded: true,
+          fileCount: members.length,
+          symbolCount: totalSymbols,
+          language: dominantLanguage,
+        },
+        classes: "folder-expanded",
+      });
+
+      for (const m of members) {
+        const f = fileByPath.get(m.path);
+        const symbolCount = f?.symbols.length ?? 0;
+        mix(m.id);
+        mix(m.path);
+        mix(String(symbolCount));
+        visibleNodeCount += 1;
+        elements.push({
+          data: {
+            id: m.id,
+            parent: folderId,
+            label: getFileBaseName(m.path),
+            fullPath: m.path,
+            language: m.language,
+            extension: m.extension,
+            symbolCount,
+          },
+        });
+      }
+    }
+  }
+
+  // Aggregate edges for collapsed folders; preserve file-level edges for expanded endpoints
+  const aggregatedEdgeIndex = new Map<string, number>();
   for (let i = 0; i < graphData.edges.length; i += 1) {
     const edge = graphData.edges[i];
-    const id = edge.id || `edge-${i}`;
-    const relationType = edge.relationType || "IMPORTS";
-    const resolutionMethod = edge.resolutionMethod || "ast_relative";
+    const srcFolder = nodeIdToFolder.get(edge.source);
+    const dstFolder = nodeIdToFolder.get(edge.target);
+    const srcExpanded = srcFolder ? expandedFolders.has(srcFolder) : true;
+    const dstExpanded = dstFolder ? expandedFolders.has(dstFolder) : true;
 
-    mix(id);
-    mix(edge.source);
-    mix(edge.target);
-    mix(edge.importSource);
-    mix(String(edge.startLine));
-    mix(relationType);
-    mix(resolutionMethod);
+    const effSource = srcExpanded || !srcFolder ? edge.source : `folder:${srcFolder}`;
+    const effTarget = dstExpanded || !dstFolder ? edge.target : `folder:${dstFolder}`;
 
-    edges[i] = {
-      data: {
-        id,
-        source: edge.source,
-        target: edge.target,
-        importSource: edge.importSource,
-        startLine: edge.startLine,
-        relationType,
-        resolutionMethod,
-        confidence: edge.confidence || "observed",
-      },
-      classes: resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
-    };
+    if (effSource === effTarget) continue;
+
+    if (srcExpanded && dstExpanded) {
+      const id = edge.id || `edge-${i}`;
+      mix(id);
+      mix(effSource);
+      mix(effTarget);
+      elements.push({
+        data: {
+          id,
+          source: effSource,
+          target: effTarget,
+          importSource: edge.importSource,
+          startLine: edge.startLine,
+          relationType: edge.relationType || "IMPORTS",
+          resolutionMethod: edge.resolutionMethod || "ast_relative",
+          confidence: edge.confidence || "observed",
+        },
+        classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
+      });
+    } else {
+      const aggKey = `${effSource}->${effTarget}`;
+      const existingIdx = aggregatedEdgeIndex.get(aggKey);
+      if (existingIdx !== undefined) {
+        const prev = elements[existingIdx].data as Record<string, unknown>;
+        prev.edgeCount = Number(prev.edgeCount ?? 1) + 1;
+      } else {
+        aggregatedEdgeIndex.set(aggKey, elements.length);
+        mix(aggKey);
+        elements.push({
+          data: {
+            id: `folderEdge:${aggKey}`,
+            source: effSource,
+            target: effTarget,
+            relationType: "IMPORTS",
+            resolutionMethod: "ast_relative",
+            confidence: "observed",
+            edgeCount: 1,
+          },
+          classes: "folder-edge",
+        });
+      }
+    }
   }
 
-  const signature = `${graphData.nodes.length}:${graphData.edges.length}:${(hash >>> 0).toString(16)}`;
+  const signature = `grouped:${folderNodes.size}:${visibleNodeCount}:${elements.length}:${(hash >>> 0).toString(16)}`;
   return {
-    elements: [...nodes, ...edges],
+    elements,
     signature,
     fileByPath,
+    isGrouped: true,
+    folderCount: folderNodes.size,
+    visibleNodeCount,
   };
 }
 
@@ -117,8 +316,11 @@ export function areBuiltElementsEqual(
     const db = b[i].data as Record<string, unknown>;
     if (
       da.id !== db.id ||
+      da.parent !== db.parent ||
       da.fullPath !== db.fullPath ||
       da.symbolCount !== db.symbolCount ||
+      da.fileCount !== db.fileCount ||
+      da.edgeCount !== db.edgeCount ||
       da.source !== db.source ||
       da.target !== db.target ||
       da.relationType !== db.relationType ||

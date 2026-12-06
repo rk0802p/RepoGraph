@@ -90,27 +90,153 @@ export function animateFitWithSafeZoom(
 }
 
 /**
+ * Applies fit + readable zoom clamping after layout completes.
+ */
+function fitWithSafeZoom(
+  cy: Core,
+  padding: number = 40,
+  minReadableZoom: number = DEFAULT_MIN_READABLE_ZOOM
+) {
+  if (cy.destroyed() || cy.elements().length === 0) return;
+  cy.resize();
+  cy.fit(cy.elements(), padding);
+  if (cy.zoom() < minReadableZoom) {
+    cy.zoom(minReadableZoom);
+    cy.center();
+  }
+}
+
+/**
  * Safely runs layout on Cytoscape instance and fits with readable zoom clamping.
+ * Automatically falls back to "concentric" if dagre throws a recursion/stack overflow.
  */
 export function runLayoutWithSafeFit(
   cy: Core,
   layoutName: GraphLayoutName,
   padding: number = 40,
   minReadableZoom: number = DEFAULT_MIN_READABLE_ZOOM
-) {
-  if (cy.destroyed()) return;
+): { usedFallback: boolean } {
+  if (cy.destroyed()) return { usedFallback: false };
 
-  const layout = cy.layout(getLayoutConfig(layoutName));
+  const runAlgo = (algo: GraphLayoutName) => {
+    const baseCfg = getLayoutConfig(algo);
+    const cfg = !cy.container()
+      ? ({ ...baseCfg, animate: false } as unknown as LayoutOptions)
+      : baseCfg;
+    const layout = cy.layout(cfg);
+    layout.one("layoutstop", () => {
+      fitWithSafeZoom(cy, padding, minReadableZoom);
+    });
+    layout.run();
+  };
 
-  layout.one("layoutstop", () => {
-    if (cy.destroyed()) return;
-    cy.resize();
-    cy.fit(cy.elements(), padding);
-    if (cy.zoom() < minReadableZoom) {
-      cy.zoom(minReadableZoom);
-      cy.center();
+  try {
+    runAlgo(layoutName);
+    return { usedFallback: false };
+  } catch {
+    if (layoutName !== "concentric") {
+      runAlgo("concentric");
+      return { usedFallback: true };
     }
-  });
+    return { usedFallback: false };
+  }
+}
 
-  layout.run();
+let sharedLayoutWorker: Worker | null = null;
+let nextWorkerReqId = 1;
+
+/**
+ * Offloads layout calculation to a Web Worker when available, falling back to
+ * synchronous safe layout in environments without Worker support (e.g. Node tests).
+ * Returns a cancel callback for React useEffect cleanup.
+ */
+export function runLayoutOffMainThread(
+  cy: Core,
+  elements: cytoscape.ElementDefinition[],
+  layoutName: GraphLayoutName,
+  options: {
+    padding?: number;
+    minReadableZoom?: number;
+    onProgress?: (running: boolean) => void;
+  } = {}
+): () => void {
+  const padding = options.padding ?? 40;
+  const minReadableZoom = options.minReadableZoom ?? DEFAULT_MIN_READABLE_ZOOM;
+  let cancelled = false;
+
+  if (cy.destroyed() || elements.length === 0) {
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  if (typeof Worker === "undefined") {
+    options.onProgress?.(true);
+    runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  options.onProgress?.(true);
+  const requestId = nextWorkerReqId++;
+
+  try {
+    if (!sharedLayoutWorker) {
+      sharedLayoutWorker = new Worker(new URL("./layoutWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    }
+
+    const worker = sharedLayoutWorker;
+    const handleMessage = (
+      event: MessageEvent<{
+        requestId: number;
+        positions: Record<string, { x: number; y: number }>;
+      }>
+    ) => {
+      if (event.data.requestId !== requestId) return;
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      if (cancelled || cy.destroyed()) return;
+
+      const positions = event.data.positions;
+      cy.layout({
+        name: "preset",
+        positions: (node: cytoscape.NodeSingular) => positions[node.id()] ?? { x: 0, y: 0 },
+        animate: false,
+        fit: false,
+      } as unknown as LayoutOptions).run();
+
+      fitWithSafeZoom(cy, padding, minReadableZoom);
+      options.onProgress?.(false);
+    };
+
+    const handleError = () => {
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      if (cancelled || cy.destroyed()) return;
+      runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+      options.onProgress?.(false);
+    };
+
+    worker.addEventListener("message", handleMessage);
+    worker.addEventListener("error", handleError);
+    worker.postMessage({ requestId, elements, layoutName });
+
+    return () => {
+      cancelled = true;
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      options.onProgress?.(false);
+    };
+  } catch {
+    runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
 }

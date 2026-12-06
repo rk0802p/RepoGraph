@@ -1,7 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import cytoscape from 'cytoscape';
+import dagre from 'cytoscape-dagre';
 import type { AnalyzedFile, DependencyGraph } from '@repograph/shared-types';
-import { areBuiltElementsEqual, buildCytoscapeElements } from '../src/utils/graphElements.js';
+import {
+  areBuiltElementsEqual,
+  buildCytoscapeElements,
+  FOLDER_GROUPING_THRESHOLD,
+} from '../src/utils/graphElements.js';
+import { runLayoutWithSafeFit } from '../src/components/graph/graphLayouts.js';
+
+cytoscape.use(dagre);
 
 function makeGraph(nodeCount: number): { graph: DependencyGraph; files: AnalyzedFile[] } {
   const nodes = Array.from({ length: nodeCount }, (_, i) => ({
@@ -72,5 +81,65 @@ describe('PERF-04: buildCytoscapeElements', () => {
     assert.notEqual(a.signature, b.signature);
     assert.equal(areBuiltElementsEqual(a.elements, b.elements), false);
     assert.equal(areBuiltElementsEqual(a.elements, buildCytoscapeElements(first.graph, first.files).elements), true);
+  });
+
+  it('collapses folders by default when nodes exceed 500 and expands clicked folders', () => {
+    const count = FOLDER_GROUPING_THRESHOLD + 50;
+    const nodes = Array.from({ length: count }, (_, i) => ({
+      id: `node-${i}`,
+      path: `pkg_${i % 5}/sub/mod_${i}.ts`,
+      language: 'TypeScript',
+      extension: '.ts',
+    }));
+    const edges = Array.from({ length: count - 1 }, (_, i) => ({
+      id: `edge-${i}`,
+      source: `node-${i + 1}`,
+      target: `node-${i}`,
+      importSource: `./mod_${i}`,
+      startLine: 1,
+      relationType: 'IMPORTS' as const,
+      resolutionMethod: 'ast_relative' as const,
+      confidence: 'observed' as const,
+    }));
+    const files: AnalyzedFile[] = nodes.map((n) => ({
+      path: n.path,
+      language: 'TypeScript',
+      extension: '.ts',
+      lines: 10,
+      sizeBytes: 100,
+      imports: [],
+      symbols: [],
+    }));
+
+    const collapsed = buildCytoscapeElements({ nodes, edges }, files);
+    assert.equal(collapsed.isGrouped, true);
+    assert.equal(collapsed.folderCount, 5);
+    assert.equal(collapsed.visibleNodeCount, 5);
+    assert.ok(collapsed.elements.some((el) => el.classes === 'folder-cluster'));
+
+    const expanded = buildCytoscapeElements(
+      { nodes, edges },
+      files,
+      { expandedFolders: new Set(['pkg_0/sub']) }
+    );
+    assert.equal(expanded.isGrouped, true);
+    // 4 collapsed folders + 110 expanded files in pkg_0/sub
+    assert.equal(expanded.visibleNodeCount, 4 + count / 5);
+    assert.ok(expanded.elements.some((el) => el.classes === 'folder-expanded'));
+  });
+
+  it('falls back to concentric layout when dagre overflows recursion on a 2k-node chain', () => {
+    const chain = makeGraph(2000);
+    const { elements } = buildCytoscapeElements(chain.graph, chain.files, {
+      groupingThreshold: 10_000,
+    });
+    const cy = cytoscape({ headless: true, elements });
+    try {
+      const result = runLayoutWithSafeFit(cy, 'dagre', 40, 0.75);
+      assert.equal(result.usedFallback, true);
+      assert.equal(cy.nodes().length, 2000);
+    } finally {
+      cy.destroy();
+    }
   });
 });

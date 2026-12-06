@@ -17,6 +17,7 @@ import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import { buildCytoscapeElements } from "../../utils/graphElements";
 import {
   animateFitWithSafeZoom,
+  runLayoutOffMainThread,
   runLayoutWithSafeFit,
   type GraphLayoutName,
 } from "./graphLayouts";
@@ -70,6 +71,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   layoutNameRef.current = layoutName;
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
   const [zoomLevel, setZoomLevel] = useState(75);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [isLayoutRunning, setIsLayoutRunning] = useState(false);
+
+  // Reset folder expansion when the underlying repository graph changes
+  useEffect(() => {
+    setExpandedFolders(new Set());
+  }, [graphData]);
 
   // Sync external activeLayout if provided
   useEffect(() => {
@@ -86,9 +94,15 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   }, [fitTrigger]);
 
   // Pre-calculate elements for Cytoscape in O(N + E) via Map lookup
-  const { elements, signature: elementsSignature, fileByPath } = useMemo(
-    () => buildCytoscapeElements(graphData, files),
-    [graphData, files]
+  const {
+    elements,
+    signature: elementsSignature,
+    fileByPath,
+    isGrouped,
+    folderCount,
+  } = useMemo(
+    () => buildCytoscapeElements(graphData, files, { expandedFolders }),
+    [graphData, files, expandedFolders]
   );
   const elementsRef = useRef(elements);
   elementsRef.current = elements;
@@ -130,8 +144,25 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Node selection (O(1) Map lookup)
+    // Node selection & expand/collapse on folder clusters
     cy.on("tap", "node", (evt) => {
+      const folderKey = evt.target.data("folderKey") as string | undefined;
+      if (
+        folderKey &&
+        (evt.target.data("isFolderCluster") || evt.target.data("isFolderExpanded"))
+      ) {
+        setExpandedFolders((prev) => {
+          const next = new Set(prev);
+          if (next.has(folderKey)) {
+            next.delete(folderKey);
+          } else {
+            next.add(folderKey);
+          }
+          return next;
+        });
+        return;
+      }
+
       const fullPath = evt.target.data("fullPath") as string;
       const file = fileByPathRef.current.get(fullPath) ?? filesRef.current.find((f) => f.path === fullPath);
       onSelectFileRef.current(file ?? null);
@@ -144,10 +175,20 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       }
     });
 
-    // Run initial layout with safe fit
-    runLayoutWithSafeFit(cy, layoutNameRef.current || initialLayoutRef.current, 40, 0.75);
+    // Run layout off the main thread (with safe fallback on recursion/worker errors)
+    const cancelLayout = runLayoutOffMainThread(
+      cy,
+      currentElements,
+      layoutNameRef.current || initialLayoutRef.current,
+      {
+        padding: 40,
+        minReadableZoom: 0.75,
+        onProgress: setIsLayoutRunning,
+      }
+    );
 
     return () => {
+      cancelLayout();
       resizeObserver.disconnect();
       cy.destroy();
       if (cyRef.current === cy) {
@@ -171,7 +212,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
     const cy = cyRef.current;
     if (!cy || cy.destroyed() || cy.elements().length === 0) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
+    return runLayoutOffMainThread(cy, elementsRef.current, layoutName, {
+      padding: 40,
+      minReadableZoom: 0.75,
+      onProgress: setIsLayoutRunning,
+    });
   }, [layoutName]);
 
   // Sync theme changes without resetting layout or zoom
@@ -505,8 +550,23 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
               title="Re-run layout"
             >
               <RotateCcw size={13} />
-              <span>Rearrange</span>
+              <span>{isLayoutRunning ? "Computing layout..." : "Rearrange"}</span>
             </button>
+
+            {isGrouped && (
+              <button
+                type="button"
+                className="action-pill-btn"
+                onClick={() => setExpandedFolders(new Set())}
+                title={`Grouped into ${folderCount} folders (click any folder node to expand)`}
+              >
+                <span>
+                  {expandedFolders.size > 0
+                    ? `Collapse folders (${expandedFolders.size} open)`
+                    : `${folderCount} folders`}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
