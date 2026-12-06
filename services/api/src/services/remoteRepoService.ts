@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { createGunzip } from 'node:zlib';
 import tar from 'tar-stream';
+import { validateGitHubRepoUrlInput } from '@repograph/shared-types';
 import { config } from '../config/index.js';
 import { isPathInside } from './workspaceResolver.js';
 
@@ -15,9 +16,6 @@ export const DEFAULT_CLONE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const DEFAULT_MAX_CACHED_CLONES = 10;
 export const CLONE_TIMEOUT_MS = 30_000;
 export const CLONE_META_FILENAME = '.repograph-meta.json';
-
-const GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
-const SHELL_META_REGEX = /[;&|`$(){}<>\n\r\t\0\\'\s"]/;
 
 export class RemoteRepoError extends Error {
   public readonly statusCode: number;
@@ -74,81 +72,12 @@ const inFlightClones = new Map<string, Promise<CachedCloneEntry>>();
  * credentials, custom ports, query strings, fragments, and shell metacharacters.
  */
 export function validateGitHubRepoUrl(rawUrl: unknown): ValidatedGitHubUrl {
-  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
-    throw new RemoteRepoError('A GitHub repository URL is required in the "url" field.', 400);
+  const result = validateGitHubRepoUrlInput(rawUrl);
+  if (!result.ok) {
+    throw new RemoteRepoError(result.error, result.statusCode);
   }
 
-  const trimmed = rawUrl.trim();
-
-  if (SHELL_META_REGEX.test(trimmed)) {
-    throw new RemoteRepoError('Repository URL contains disallowed characters.', 400);
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new RemoteRepoError('Invalid repository URL format.', 400);
-  }
-
-  if (parsed.protocol !== 'https:') {
-    throw new RemoteRepoError(
-      'Only HTTPS GitHub repository URLs (https://github.com/<owner>/<repo>) are allowed.',
-      403
-    );
-  }
-
-  if (parsed.username || parsed.password || parsed.port) {
-    throw new RemoteRepoError(
-      'Repository URL must not contain credentials or a custom port.',
-      400
-    );
-  }
-
-  if (parsed.hostname.toLowerCase() !== 'github.com') {
-    throw new RemoteRepoError(
-      'Only github.com repositories are allowed; local, private, and external hosts are blocked.',
-      403
-    );
-  }
-
-  if (parsed.search || parsed.hash) {
-    throw new RemoteRepoError(
-      'Repository URL must not contain query parameters or fragments.',
-      400
-    );
-  }
-
-  const pathname = parsed.pathname.replace(/^\/+/, '');
-  const segments = pathname.split('/');
-  if (segments.length !== 2) {
-    throw new RemoteRepoError(
-      'Repository URL must match https://github.com/<owner>/<repo>.',
-      400
-    );
-  }
-
-  const [owner, rawRepo] = segments;
-  const repo = rawRepo.endsWith('.git') ? rawRepo.slice(0, -4) : rawRepo;
-
-  if (
-    !owner ||
-    !repo ||
-    owner === '.' ||
-    owner === '..' ||
-    repo === '.' ||
-    repo === '..' ||
-    !GITHUB_SEGMENT_REGEX.test(owner) ||
-    !GITHUB_SEGMENT_REGEX.test(repo)
-  ) {
-    throw new RemoteRepoError(
-      'Invalid GitHub owner or repository name in URL.',
-      400
-    );
-  }
-
-  const canonicalUrl = `https://github.com/${owner}/${repo}`;
-  const sanitizedUrl = `${canonicalUrl}.git`;
+  const { owner, repo, canonicalUrl, sanitizedUrl } = result;
   const repoName = `${owner}/${repo}`;
   const hash = crypto
     .createHash('sha256')

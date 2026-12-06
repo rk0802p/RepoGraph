@@ -478,3 +478,154 @@ export function mapCodeSymbolKind(kind: string): SymbolKind {
       return 'function';
   }
 }
+
+export type GitHubRepoUrlValidationResult =
+  | {
+      ok: true;
+      owner: string;
+      repo: string;
+      canonicalUrl: string;
+      sanitizedUrl: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      statusCode: 400 | 403;
+    };
+
+const GITHUB_URL_SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
+const GITHUB_URL_DISALLOWED_CHARS_REGEX = /[\0;&|`$(){}<>\n\r\t\\'\s"]/;
+
+/**
+ * Validates that a GitHub repository URL strictly matches:
+ *   https://github.com/<owner>/<repo>(.git)?
+ * Returns a typed result with specific, actionable error messages so client
+ * and server validation stay identical without altering accepted URL rules.
+ */
+export function validateGitHubRepoUrlInput(rawUrl: unknown): GitHubRepoUrlValidationResult {
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    return {
+      ok: false,
+      error: 'Enter a GitHub repository URL (for example, https://github.com/vitejs/vite).',
+      statusCode: 400,
+    };
+  }
+
+  const trimmed = rawUrl.trim();
+  if (GITHUB_URL_DISALLOWED_CHARS_REGEX.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Repository URL contains disallowed characters. Example: https://github.com/vitejs/vite',
+      statusCode: 400,
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error: 'Invalid URL format. Expected https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
+      statusCode: 400,
+    };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      error: 'Only https:// GitHub repository URLs are allowed (for example, https://github.com/vitejs/vite).',
+      statusCode: 403,
+    };
+  }
+
+  if (parsed.username || parsed.password || parsed.port) {
+    return {
+      ok: false,
+      error: 'Repository URL must not contain credentials or a custom port. Example: https://github.com/vitejs/vite',
+      statusCode: 400,
+    };
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  if (hostname !== 'github.com') {
+    if (hostname === 'www.github.com') {
+      return {
+        ok: false,
+        error: 'Use https://github.com/... without "www." (for example, https://github.com/vitejs/vite).',
+        statusCode: 403,
+      };
+    }
+    return {
+      ok: false,
+      error: 'Only github.com repositories are allowed; local, private, and external hosts are blocked. Example: https://github.com/vitejs/vite',
+      statusCode: 403,
+    };
+  }
+
+  if (parsed.search || parsed.hash) {
+    return {
+      ok: false,
+      error: 'Repository URL must not contain query parameters or fragments. Example: https://github.com/vitejs/vite',
+      statusCode: 400,
+    };
+  }
+
+  const pathname = parsed.pathname.replace(/^\/+/, '');
+  const segments = pathname.split('/');
+  if (segments.length !== 2) {
+    if (segments.length === 1) {
+      return {
+        ok: false,
+        error: 'This looks like a GitHub profile URL (missing the repository name). Use https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
+        statusCode: 400,
+      };
+    }
+    if (segments.length === 3 && segments[2] === '') {
+      return {
+        ok: false,
+        error: 'Remove the trailing slash from the repository URL. Use https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
+        statusCode: 400,
+      };
+    }
+    if (segments.length >= 3 && (segments[2] === 'tree' || segments[2] === 'blob')) {
+      return {
+        ok: false,
+        error: `This looks like a branch or file link (/${segments[2]}/...). Clone the repository root instead: https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.`,
+        statusCode: 400,
+      };
+    }
+    return {
+      ok: false,
+      error: 'URL has an extra trailing path after <owner>/<repo>. Use https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
+      statusCode: 400,
+    };
+  }
+
+  const [owner, rawRepo] = segments;
+  const repo = rawRepo.endsWith('.git') ? rawRepo.slice(0, -4) : rawRepo;
+  if (
+    !owner ||
+    !repo ||
+    owner === '.' ||
+    owner === '..' ||
+    repo === '.' ||
+    repo === '..' ||
+    !GITHUB_URL_SEGMENT_REGEX.test(owner) ||
+    !GITHUB_URL_SEGMENT_REGEX.test(repo)
+  ) {
+    return {
+      ok: false,
+      error: 'Invalid GitHub owner or repository name. Expected https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
+      statusCode: 400,
+    };
+  }
+
+  return {
+    ok: true,
+    owner,
+    repo,
+    canonicalUrl: `https://github.com/${owner}/${repo}`,
+    sanitizedUrl: `https://github.com/${owner}/${repo}.git`,
+  };
+}
