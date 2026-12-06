@@ -47,43 +47,55 @@ export function findCircularDependencies(graph: DependencyGraph): string[][] {
   const stack: string[] = [];
   const cycles: string[][] = [];
 
-  function strongConnect(v: string): void {
-    indices.set(v, index);
-    lowlink.set(v, index);
-    index += 1;
-    stack.push(v);
-    onStack.add(v);
-
-    for (const w of adjacency.get(v) ?? []) {
-      if (!indices.has(w)) {
-        strongConnect(w);
-        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
-      } else if (onStack.has(w)) {
-        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
-      }
-    }
-
-    if (lowlink.get(v) === indices.get(v)) {
-      const component: string[] = [];
-      while (true) {
-        const w = stack.pop()!;
-        onStack.delete(w);
-        component.push(w);
-        if (w === v) break;
-      }
-
-      if (component.length > 1) {
-        component.sort();
-        cycles.push(component);
-      } else if (selfLoops.has(component[0])) {
-        cycles.push(component);
-      }
-    }
-  }
-
   for (const node of graph.nodes) {
-    if (!indices.has(node.path)) {
-      strongConnect(node.path);
+    if (indices.has(node.path)) continue;
+
+    const callStack: Array<{ v: string; neighbors: string[]; edgeIdx: number }> = [];
+    indices.set(node.path, index);
+    lowlink.set(node.path, index);
+    index += 1;
+    stack.push(node.path);
+    onStack.add(node.path);
+    callStack.push({ v: node.path, neighbors: adjacency.get(node.path) ?? [], edgeIdx: 0 });
+
+    while (callStack.length > 0) {
+      const frame = callStack[callStack.length - 1];
+      if (frame.edgeIdx < frame.neighbors.length) {
+        const w = frame.neighbors[frame.edgeIdx];
+        frame.edgeIdx += 1;
+        if (!indices.has(w)) {
+          indices.set(w, index);
+          lowlink.set(w, index);
+          index += 1;
+          stack.push(w);
+          onStack.add(w);
+          callStack.push({ v: w, neighbors: adjacency.get(w) ?? [], edgeIdx: 0 });
+        } else if (onStack.has(w)) {
+          lowlink.set(frame.v, Math.min(lowlink.get(frame.v)!, indices.get(w)!));
+        }
+      } else {
+        callStack.pop();
+        if (callStack.length > 0) {
+          const parent = callStack[callStack.length - 1].v;
+          lowlink.set(parent, Math.min(lowlink.get(parent)!, lowlink.get(frame.v)!));
+        }
+        if (lowlink.get(frame.v) === indices.get(frame.v)) {
+          const component: string[] = [];
+          while (true) {
+            const w = stack.pop()!;
+            onStack.delete(w);
+            component.push(w);
+            if (w === frame.v) break;
+          }
+
+          if (component.length > 1) {
+            component.sort();
+            cycles.push(component);
+          } else if (selfLoops.has(component[0])) {
+            cycles.push(component);
+          }
+        }
+      }
     }
   }
 

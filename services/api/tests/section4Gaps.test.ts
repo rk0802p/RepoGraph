@@ -280,3 +280,28 @@ test("4.6: createAnalysisStore persists snapshots and impact reports to disk and
     await rm(persistDir, { recursive: true, force: true });
   }
 });
+
+test("REL-01: iterative Tarjan handles 20k-node linear chain without stack overflow", async () => {
+  const { findCircularDependencies } = await import("../src/services/graphDiagnostics.js");
+  const n = 20_000;
+  const nodes = Array.from({ length: n }, (_, i) => ({
+    id: `f${i}.ts`,
+    path: `f${i}.ts`,
+    language: "TypeScript",
+    extension: ".ts",
+  }));
+  const edges = Array.from({ length: n - 1 }, (_, i) => ({
+    id: `f${i}.ts->f${i + 1}.ts`,
+    source: `f${i}.ts`,
+    target: `f${i + 1}.ts`,
+    importSource: `./f${i + 1}`,
+    startLine: 1,
+    relationType: "IMPORTS" as const,
+    resolutionMethod: "ast_relative" as const,
+    confidence: "observed" as const,
+    evidence: { specifier: `./f${i + 1}`, line: 1 },
+  }));
+
+  const cycles = findCircularDependencies({ nodes, edges });
+  assert.deepEqual(cycles, []);
+});
