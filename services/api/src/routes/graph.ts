@@ -178,9 +178,16 @@ graphRouter.get('/:id/graph', graphLimiter, async (req: Request, res: Response) 
     }
 
     // Determine root node for neighborhood extraction
-    const rootSymbol =
-      allSymbols.find((s) => s.id === requestedSymbolId || s.name === requestedSymbolId) ||
-      allSymbols[0];
+    const rootSymbol = requestedSymbolId
+      ? allSymbols.find((s) => s.id === requestedSymbolId || s.name === requestedSymbolId)
+      : allSymbols[0];
+
+    if (requestedSymbolId && !rootSymbol) {
+      res.status(404).json({
+        error: `Symbol "${requestedSymbolId}" was not found in repository graph.`,
+      });
+      return;
+    }
 
     if (!rootSymbol) {
       res.status(200).json({

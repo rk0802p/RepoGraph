@@ -369,4 +369,21 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('GET /:id/graph returns 404 when requested symbolId does not exist (COR-03)', async () => {
+    const app = createApp();
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const res = await fetch(
+        `${baseUrl}/api/repositories/repo-sample-01/graph?symbolId=sym:does:not:exist:1&depth=1`
+      );
+      assert.equal(res.status, 404);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
