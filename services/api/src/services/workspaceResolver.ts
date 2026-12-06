@@ -217,7 +217,15 @@ export async function getRepositoryFingerprint(
             await execFileAsync(
               'git',
               ['status', '--porcelain', '-uall'],
-              { cwd: rootDirectory, timeout: 2000, maxBuffer: 10 * 1024 * 1024 }
+              {
+                cwd: rootDirectory,
+                timeout: 2000,
+                maxBuffer: 10 * 1024 * 1024,
+                env: {
+                  ...process.env,
+                  GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(rootDirectory)),
+                },
+              }
             )
           ).stdout;
       const trimmed = stdout.trimEnd();

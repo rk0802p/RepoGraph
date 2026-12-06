@@ -229,4 +229,12 @@ test("CI-01: CLI impact accepts multiple files via --repo and preserves single-f
   assert.equal(res.exitCode, 0, res.stderr);
   const parsed = JSON.parse(res.stdout) as { changedFile: string; totalImpactedFiles: number };
   assert.ok(parsed.totalImpactedFiles >= 1);
+
+  const ambiguousRes = await runCli([
+    "impact",
+    "services/api/src/routes/health.ts",
+    "services/api/src/routes/search.ts",
+  ]);
+  assert.equal(ambiguousRes.exitCode, 1);
+  assert.ok(ambiguousRes.stderr.includes("--repo"));
 });

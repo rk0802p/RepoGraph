@@ -180,13 +180,22 @@ export async function runCli(argv: string[]): Promise<CliResult> {
     if (repoFlag) {
       changedFiles = positional;
       target = repoFlag;
+    } else if (positional.length === 1) {
+      target = '.';
+      changedFiles = positional;
     } else if (
-      positional.length >= 2 &&
-      (positional[positional.length - 1] === '.' ||
-        !/\.[a-z0-9]+$/i.test(positional[positional.length - 1]))
+      positional.length === 2 &&
+      (positional[1] === '.' || !/\.[a-z0-9]+$/i.test(positional[1]))
     ) {
-      target = positional[positional.length - 1];
-      changedFiles = positional.slice(0, -1);
+      target = positional[1];
+      changedFiles = [positional[0]];
+    } else if (positional.length >= 2) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          'Ambiguous arguments: pass --repo <path> when specifying multiple files (e.g. repograph impact a.ts b.ts --repo .).',
+      };
     } else {
       target = '.';
       changedFiles = positional;

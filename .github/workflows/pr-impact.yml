@@ -35,7 +35,7 @@ jobs:
             if [[ "$file" =~ \.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go)$ ]]; then
               CHANGED_FILES+=("$file")
             fi
-          done < <(git diff --name-only -z "origin/${{ github.base_ref }}...HEAD")
+          done < <(git diff --name-only --diff-filter=ACMR -z "origin/${{ github.base_ref }}...HEAD")
 
           if [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
             echo "No supported source files changed." > impact.md
