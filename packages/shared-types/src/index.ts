@@ -547,15 +547,9 @@ export function validateGitHubRepoUrlInput(rawUrl: unknown): GitHubRepoUrlValida
     };
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  const rawHost = parsed.hostname.toLowerCase();
+  const hostname = rawHost === 'www.github.com' ? 'github.com' : rawHost;
   if (hostname !== 'github.com') {
-    if (hostname === 'www.github.com') {
-      return {
-        ok: false,
-        error: 'Use https://github.com/... without "www." (for example, https://github.com/vitejs/vite).',
-        statusCode: 403,
-      };
-    }
     return {
       ok: false,
       error: 'Only github.com repositories are allowed; local, private, and external hosts are blocked. Example: https://github.com/vitejs/vite',
@@ -571,20 +565,13 @@ export function validateGitHubRepoUrlInput(rawUrl: unknown): GitHubRepoUrlValida
     };
   }
 
-  const pathname = parsed.pathname.replace(/^\/+/, '');
+  const pathname = parsed.pathname.replace(/^\/+/, '').replace(/\/$/, '');
   const segments = pathname.split('/');
   if (segments.length !== 2) {
     if (segments.length === 1) {
       return {
         ok: false,
         error: 'This looks like a GitHub profile URL (missing the repository name). Use https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
-        statusCode: 400,
-      };
-    }
-    if (segments.length === 3 && segments[2] === '') {
-      return {
-        ok: false,
-        error: 'Remove the trailing slash from the repository URL. Use https://github.com/<owner>/<repo>, for example https://github.com/vitejs/vite.',
         statusCode: 400,
       };
     }

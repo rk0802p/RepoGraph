@@ -89,6 +89,12 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.equal(withGit.repo, 'next.js');
     assert.equal(withGit.canonicalUrl, 'https://github.com/vercel/next.js');
 
+    const withTrailingSlash = validateGitHubRepoUrl('https://github.com/owner/repo/');
+    assert.equal(withTrailingSlash.canonicalUrl, 'https://github.com/owner/repo');
+
+    const withWww = validateGitHubRepoUrl('https://www.github.com/owner/repo');
+    assert.equal(withWww.canonicalUrl, 'https://github.com/owner/repo');
+
     const withSpaces = validateGitHubRepoUrl('  https://github.com/owner/repo  ');
     assert.equal(withSpaces.canonicalUrl, 'https://github.com/owner/repo');
 
@@ -98,13 +104,14 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.equal(withPunct.canonicalUrl, 'https://github.com/my.owner_1-a/my.repo_2-b');
   });
 
-  it('gives specific error messages for trailing slashes, profile URLs, /tree/, /blob/, and www.github.com', () => {
+  it('gives specific error messages and blocks look-alike hosts with 403', () => {
     const cases: Array<[string, RegExp, number]> = [
-      ['https://github.com/owner/repo/', /trailing slash/i, 400],
       ['https://github.com/owner', /profile URL/i, 400],
       ['https://github.com/owner/repo/tree/main', /branch or file link/i, 400],
       ['https://github.com/owner/repo/blob/main/README.md', /branch or file link/i, 400],
-      ['https://www.github.com/owner/repo', /without "www\."/i, 403],
+      ['https://github.com.evil.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
+      ['https://www.github.com.evil.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
+      ['https://api.github.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
     ];
     for (const [url, pattern, status] of cases) {
       assert.throws(
