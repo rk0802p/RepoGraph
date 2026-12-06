@@ -6,6 +6,7 @@ import { analyzeRepository, getOrAnalyzeRepository } from '../services/repositor
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
 import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoService.js';
+import { loadRootIgnoreMatcher } from '../services/ignoreMatcher.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
 import { config } from '../config/index.js';
@@ -473,6 +474,22 @@ repositoriesRouter.get('/:id/snapshots/:scanId', (req: Request, res: Response) =
   res.status(200).json(record);
 });
 
+const BLOCKED_FILE_SEGMENTS = new Set([
+  '.git',
+  '.env',
+  '.npmrc',
+  '.docker',
+  '.aws',
+  '.ssh',
+  'node_modules',
+]);
+const BLOCKED_FILE_PATTERNS = [
+  /^\.env(\..+)?$/i,
+  /\.(pem|key|p12|pfx|crt|jks|keystore)$/i,
+  /^id_(rsa|ed25519|ecdsa)(\..+)?$/i,
+  /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i,
+];
+
 // GET /api/repositories/:id/file?path=... (Safe Source File Viewer)
 repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
   try {
@@ -502,7 +519,12 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     }
 
     const cleanPath = requestedPath.trim();
-    if (/^[A-Za-z]:[\\/]/.test(cleanPath) || cleanPath.startsWith('\\\\') || cleanPath.startsWith('//')) {
+    if (
+      cleanPath.includes(':') ||
+      /^[A-Za-z]:[\\/]/.test(cleanPath) ||
+      cleanPath.startsWith('\\\\') ||
+      cleanPath.startsWith('//')
+    ) {
       res.status(403).json({ error: 'Access denied: path escapes repository boundary.' });
       return;
     }
@@ -512,6 +534,30 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     if (!isPathInside(resolved.rootDirectory, candidatePath)) {
       res.status(403).json({ error: 'Access denied: path escapes repository boundary.' });
       return;
+    }
+
+    const relPosix = path.relative(resolved.rootDirectory, candidatePath).replace(/\\/g, '/');
+    const segments = relPosix.split('/').filter(Boolean);
+    const baseName = segments[segments.length - 1] ?? '';
+
+    if (
+      segments.some((seg) => BLOCKED_FILE_SEGMENTS.has(seg.toLowerCase())) ||
+      BLOCKED_FILE_PATTERNS.some((re) => re.test(baseName))
+    ) {
+      res.status(403).json({ error: 'Access denied: sensitive or non-previewable file.' });
+      return;
+    }
+
+    const cachedSnapshot = resolved.commitSha
+      ? snapshotStore.getByFingerprint(resolved.rootDirectory, resolved.commitSha)
+      : snapshotStore.getLatest(resolved.repository);
+    const inSnapshot = Boolean(cachedSnapshot?.files.some((f) => f.path === relPosix));
+    if (!inSnapshot) {
+      const ignoreMatcher = await loadRootIgnoreMatcher(resolved.rootDirectory);
+      if (ignoreMatcher.isIgnored(relPosix, false)) {
+        res.status(403).json({ error: 'Access denied: file is excluded by repository ignore rules.' });
+        return;
+      }
     }
 
     let fileStats;

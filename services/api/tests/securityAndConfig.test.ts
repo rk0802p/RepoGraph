@@ -171,3 +171,40 @@ test('rejects non-string and whitespace-only repository paths with exact 400 Bad
   assert.ok('error' in nonStringResult);
   assert.equal(nonStringResult.status, 400);
 });
+
+test('GET /:id/file blocks traversal, .git/config, .env, and Windows ADS names with 403 (SEC-01)', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const blockedPaths = [
+      '../outside.txt',
+      '.git/config',
+      '.env',
+      '.env.local',
+      'package-lock.json',
+      'package.json:hidden',
+      'README.md:$DATA',
+    ];
+
+    for (const p of blockedPaths) {
+      const res = await fetch(
+        `${baseUrl}/api/repositories/repo-sample-01/file?path=${encodeURIComponent(p)}`
+      );
+      assert.equal(res.status, 403, `Expected 403 for blocked path ${p}, got ${res.status}`);
+    }
+
+    const okRes = await fetch(
+      `${baseUrl}/api/repositories/repo-sample-01/file?path=package.json`
+    );
+    assert.equal(okRes.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
