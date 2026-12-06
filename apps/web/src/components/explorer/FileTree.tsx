@@ -7,6 +7,11 @@ import {
 } from "lucide-react";
 import type { AnalyzedFile } from "../../api";
 import { isTestFile } from "@repograph/shared-types";
+import {
+  collectDefaultCollapsedFolders,
+  expandAncestorsForFile,
+  expandAncestorsForSearch,
+} from "./fileTreeState";
 
 export interface FileTreeProps {
   files: AnalyzedFile[];
@@ -69,10 +74,22 @@ export const FileTree: React.FC<FileTreeProps> = ({
   showTests,
   onClearSearch,
 }) => {
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() =>
+    collectDefaultCollapsedFolders(files)
+  );
   const preSearchCollapsedFolders = useRef<Set<string> | null>(null);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const treeContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setCollapsedFolders(collectDefaultCollapsedFolders(files));
+    preSearchCollapsedFolders.current = null;
+  }, [files]);
+
+  useEffect(() => {
+    if (!selectedFile) return;
+    setCollapsedFolders((prev) => expandAncestorsForFile(prev, selectedFile.path));
+  }, [selectedFile]);
 
   // 1. Filter files by language, test toggle, and search query (file path + AST symbols)
   const { filteredFiles, matchedSymbolsMap, autoExpandedFolders } = useMemo(() => {
@@ -131,13 +148,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
         preSearchCollapsedFolders.current = new Set(collapsedFolders);
       }
       // Expand matching parent directories by removing them from collapsed set
-      setCollapsedFolders((prev) => {
-        const next = new Set(prev);
-        for (const folder of autoExpandedFolders) {
-          next.delete(folder);
-        }
-        return next;
-      });
+      setCollapsedFolders((prev) => expandAncestorsForSearch(prev, autoExpandedFolders));
     } else {
       // Search is cleared: restore pre-search state
       if (preSearchCollapsedFolders.current !== null) {

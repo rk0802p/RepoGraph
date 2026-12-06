@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'node:crypto';
 import type { Repository, RepositoryRevision } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { scanRepository } from '../services/repositoryScanner.js';
@@ -6,6 +7,7 @@ import { analyzeRepository, getOrAnalyzeRepository } from '../services/repositor
 import { analyzeChangeImpact } from '../services/impactAnalyzer.js';
 import { snapshotStore } from '../services/snapshotStore.js';
 import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoService.js';
+import { loadRootIgnoreMatcher } from '../services/ignoreMatcher.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
 import { config } from '../config/index.js';
@@ -27,6 +29,16 @@ const cloneLimiter = createRateLimiter({
   keyPrefix: 'repo-clone',
 });
 
+const readLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'repo-read',
+});
+
+export const MAX_REGISTERED_REPOSITORIES = 500;
+const MAX_REVISIONS_PER_REPO = 50;
+const REPO_NAME_REGEX = /^[A-Za-z0-9_.\-/\s]+$/;
+
 // Storage for dynamically registered repositories
 const registeredRepositories: Map<string, Repository> = new Map([
   [
@@ -44,6 +56,28 @@ const registeredRepositories: Map<string, Repository> = new Map([
 ]);
 
 const registeredRevisions: Map<string, RepositoryRevision[]> = new Map();
+
+function saveRegisteredRepository(repo: Repository): boolean {
+  if (!registeredRepositories.has(repo.id) && registeredRepositories.size >= MAX_REGISTERED_REPOSITORIES) {
+    return false;
+  }
+  registeredRepositories.set(repo.id, repo);
+  return true;
+}
+
+export function clearRegisteredRepositoriesForTest(): void {
+  for (const key of Array.from(registeredRepositories.keys())) {
+    if (key !== 'repo-sample-01') {
+      registeredRepositories.delete(key);
+      registeredRevisions.delete(key);
+    }
+  }
+}
+
+function appendRegisteredRevision(repoId: string, revision: RepositoryRevision): void {
+  const existing = registeredRevisions.get(repoId) || [];
+  registeredRevisions.set(repoId, [revision, ...existing].slice(0, MAX_REVISIONS_PER_REPO));
+}
 
 function handleRepositoryError(
   error: unknown,
@@ -120,9 +154,33 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
       return;
     }
 
+    const trimmedName = name.trim();
+    if (trimmedName.length > 120 || !REPO_NAME_REGEX.test(trimmedName)) {
+      res.status(400).json({ error: 'Repository name must be 1-120 safe characters.' });
+      return;
+    }
+
     if (remoteUrl !== undefined && typeof remoteUrl !== 'string') {
       res.status(400).json({ error: 'Invalid remoteUrl' });
       return;
+    }
+
+    const trimmedRemoteUrl = typeof remoteUrl === 'string' ? remoteUrl.trim() : undefined;
+    if (trimmedRemoteUrl && trimmedRemoteUrl.length > 512) {
+      res.status(400).json({ error: 'remoteUrl must be at most 512 characters.' });
+      return;
+    }
+    if (trimmedRemoteUrl) {
+      try {
+        const parsedUrl = new URL(trimmedRemoteUrl);
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          res.status(400).json({ error: 'remoteUrl must use http or https.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Invalid remoteUrl format.' });
+        return;
+      }
     }
 
     const validProviders = ['github', 'gitlab', 'bitbucket', 'local'] as const;
@@ -133,34 +191,37 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
 
     const normalizedBranch =
       typeof defaultBranch === 'string' && defaultBranch.trim().length > 0
-        ? defaultBranch.trim()
+        ? defaultBranch.trim().slice(0, 128)
         : 'main';
 
-    const id = `repo-${Date.now()}`;
+    const id = `repo-${crypto.randomUUID()}`;
     const newRepo: Repository = {
       id,
-      name: name.trim(),
-      remoteUrl: typeof remoteUrl === 'string' ? remoteUrl.trim() : undefined,
+      name: trimmedName,
+      remoteUrl: trimmedRemoteUrl,
       provider: normalizedProvider,
       defaultBranch: normalizedBranch,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    registeredRepositories.set(id, newRepo);
-    registeredRevisions.set(id, [
-      {
-        id: `rev-${Date.now()}`,
-        repositoryId: id,
-        commitSha: 'HEAD',
-        branch: normalizedBranch,
-        status: 'ready',
-        progressPercent: 100,
-        totalFiles: 0,
-        totalSymbols: 0,
-        totalEdges: 0,
-      },
-    ]);
+    if (!saveRegisteredRepository(newRepo)) {
+      res.status(429).json({
+        error: `Repository registry capacity limit (${MAX_REGISTERED_REPOSITORIES}) reached.`,
+      });
+      return;
+    }
+    appendRegisteredRevision(id, {
+      id: `rev-${crypto.randomUUID()}`,
+      repositoryId: id,
+      commitSha: 'HEAD',
+      branch: normalizedBranch,
+      status: 'ready',
+      progressPercent: 100,
+      totalFiles: 0,
+      totalSymbols: 0,
+      totalEdges: 0,
+    });
 
     res.status(201).json(newRepo);
   } catch (error) {
@@ -169,7 +230,7 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/scan (Disk Scanner)
-repositoriesRouter.post('/scan', async (req: Request, res: Response) => {
+repositoriesRouter.post('/scan', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepository(req.body?.path);
 
@@ -223,7 +284,9 @@ repositoriesRouter.post('/analyze', analyzeLimiter, async (req: Request, res: Re
 // POST /api/repositories/clone-analyze (Hardened Remote GitHub Clone + AST Analysis)
 repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res: Response) => {
   try {
-    const cloned = await cloneRemoteRepository(req.body?.url);
+    const cloned = await cloneRemoteRepository(req.body?.url, {
+      allowPrivateToken: Boolean(res.locals.isAuthenticatedCaller),
+    });
     const resolved = await resolveRepository(cloned.id);
 
     if ('error' in resolved) {
@@ -231,7 +294,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
       return;
     }
 
-    const analysis = await analyzeRepository(
+    const analysis = await getOrAnalyzeRepository(
       resolved.rootDirectory,
       cloned.repoName,
       {
@@ -246,7 +309,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
     const existingRepo = registeredRepositories.get(cloned.id);
     const defaultBranch = ('branch' in resolved && resolved.branch) ? resolved.branch : 'main';
 
-    registeredRepositories.set(cloned.id, {
+    saveRegisteredRepository({
       id: cloned.id,
       name: cloned.repoName,
       provider: 'github',
@@ -258,7 +321,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
 
     registeredRevisions.set(cloned.id, [
       {
-        id: `rev-${Date.now()}`,
+        id: `rev-${crypto.randomUUID()}`,
         repositoryId: cloned.id,
         commitSha: ('commitSha' in resolved && resolved.commitSha) ? resolved.commitSha : 'HEAD',
         branch: defaultBranch,
@@ -393,7 +456,7 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/:id/index
-repositoriesRouter.post('/:id/index', async (req: Request, res: Response) => {
+repositoriesRouter.post('/:id/index', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const repoId = req.params.id as string;
     const repo = registeredRepositories.get(repoId);
@@ -425,7 +488,7 @@ repositoriesRouter.post('/:id/index', async (req: Request, res: Response) => {
     );
 
     const newRevision: RepositoryRevision = {
-      id: `rev-${Date.now()}`,
+      id: `rev-${crypto.randomUUID()}`,
       repositoryId: repoId,
       commitSha: requestedSha,
       branch: requestedBranch,
@@ -437,12 +500,11 @@ repositoriesRouter.post('/:id/index', async (req: Request, res: Response) => {
       totalEdges: analysis.summary.totalEdges,
     };
 
-    const existing = registeredRevisions.get(repoId) || [];
-    registeredRevisions.set(repoId, [newRevision, ...existing]);
+    appendRegisteredRevision(repoId, newRevision);
 
     res.status(202).json({
       message: 'Indexing completed successfully',
-      jobId: `job-${Date.now()}`,
+      jobId: `job-${crypto.randomUUID()}`,
       revision: newRevision,
       ...(analysis.scanId ? { scanId: analysis.scanId } : {}),
     });
@@ -473,8 +535,24 @@ repositoriesRouter.get('/:id/snapshots/:scanId', (req: Request, res: Response) =
   res.status(200).json(record);
 });
 
+const BLOCKED_FILE_SEGMENTS = new Set([
+  '.git',
+  '.env',
+  '.npmrc',
+  '.docker',
+  '.aws',
+  '.ssh',
+  'node_modules',
+]);
+const BLOCKED_FILE_PATTERNS = [
+  /^\.env(\..+)?$/i,
+  /\.(pem|key|p12|pfx|crt|jks|keystore)$/i,
+  /^id_(rsa|ed25519|ecdsa)(\..+)?$/i,
+  /^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i,
+];
+
 // GET /api/repositories/:id/file?path=... (Safe Source File Viewer)
-repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
+repositoriesRouter.get('/:id/file', readLimiter, async (req: Request, res: Response) => {
   try {
     const repoId = req.params.id as string;
     const requestedPath = req.query.path;
@@ -502,7 +580,12 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     }
 
     const cleanPath = requestedPath.trim();
-    if (/^[A-Za-z]:[\\/]/.test(cleanPath) || cleanPath.startsWith('\\\\') || cleanPath.startsWith('//')) {
+    if (
+      cleanPath.includes(':') ||
+      /^[A-Za-z]:[\\/]/.test(cleanPath) ||
+      cleanPath.startsWith('\\\\') ||
+      cleanPath.startsWith('//')
+    ) {
       res.status(403).json({ error: 'Access denied: path escapes repository boundary.' });
       return;
     }
@@ -512,6 +595,30 @@ repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
     if (!isPathInside(resolved.rootDirectory, candidatePath)) {
       res.status(403).json({ error: 'Access denied: path escapes repository boundary.' });
       return;
+    }
+
+    const relPosix = path.relative(resolved.rootDirectory, candidatePath).replace(/\\/g, '/');
+    const segments = relPosix.split('/').filter(Boolean);
+    const baseName = segments[segments.length - 1] ?? '';
+
+    if (
+      segments.some((seg) => BLOCKED_FILE_SEGMENTS.has(seg.toLowerCase())) ||
+      BLOCKED_FILE_PATTERNS.some((re) => re.test(baseName))
+    ) {
+      res.status(403).json({ error: 'Access denied: sensitive or non-previewable file.' });
+      return;
+    }
+
+    const cachedSnapshot = resolved.commitSha
+      ? snapshotStore.getByFingerprint(resolved.rootDirectory, resolved.commitSha)
+      : snapshotStore.getLatest(resolved.repository);
+    const inSnapshot = Boolean(cachedSnapshot?.files.some((f) => f.path === relPosix));
+    if (!inSnapshot) {
+      const ignoreMatcher = await loadRootIgnoreMatcher(resolved.rootDirectory);
+      if (ignoreMatcher.isIgnored(relPosix, false)) {
+        res.status(403).json({ error: 'Access denied: file is excluded by repository ignore rules.' });
+        return;
+      }
     }
 
     let fileStats;

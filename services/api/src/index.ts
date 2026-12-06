@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { config, validateConfig } from './config/index.js';
+import { sweepOrphanedCloneDirs } from './services/remoteRepoService.js';
 
 const validation = validateConfig(config);
 if (!validation.valid) {
@@ -17,14 +18,15 @@ if (validation.warnings.length > 0) {
 }
 
 const app = createApp();
+void sweepOrphanedCloneDirs().catch(() => undefined);
 
 if (!config.isServerless) {
-  const server = app.listen(config.port, () => {
+  const server = app.listen(config.port, config.host, () => {
     console.log(`\n======================================================`);
-    console.log(`🚀 RepoGraph API running on http://localhost:${config.port}`);
+    console.log(`🚀 RepoGraph API running on http://${config.host}:${config.port}`);
     console.log(`📍 Environment: ${config.nodeEnv}`);
     console.log(`📁 Workspace: ${config.repositoryWorkspace}`);
-    console.log(`📡 Health Check: http://localhost:${config.port}/api/health`);
+    console.log(`📡 Health Check: http://${config.host}:${config.port}/api/health`);
     console.log(`======================================================\n`);
   });
 

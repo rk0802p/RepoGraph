@@ -132,10 +132,48 @@ export async function discoverWorkspacePackages(
   return packageMap;
 }
 
+export interface FingerprintOptions {
+  execGitStatus?: (rootDirectory: string) => Promise<string>;
+}
+
+const FINGERPRINT_STAT_CONCURRENCY = 32;
+
+async function statDirtyEntries(
+  rootDirectory: string,
+  lines: string[]
+): Promise<string[]> {
+  const results = Array.from<string>({ length: lines.length });
+  let nextIdx = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIdx < lines.length) {
+      const i = nextIdx;
+      nextIdx += 1;
+      const line = lines[i];
+      const relPath = line.slice(3).trim().replace(/^"|"$/g, '');
+      const arrowIdx = relPath.indexOf(' -> ');
+      const targetRel = arrowIdx >= 0 ? relPath.slice(arrowIdx + 4) : relPath;
+      try {
+        const st = await stat(path.join(rootDirectory, targetRel));
+        results[i] = `|${targetRel}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+      } catch {
+        results[i] = `|${targetRel}:deleted`;
+      }
+    }
+  }
+
+  const workers = Math.min(FINGERPRINT_STAT_CONCURRENCY, lines.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+}
+
 /**
  * Extracts revision fingerprint (commit SHA, branch) if available.
  */
-export async function getRepositoryFingerprint(rootDirectory: string): Promise<{
+export async function getRepositoryFingerprint(
+  rootDirectory: string,
+  options?: FingerprintOptions
+): Promise<{
   commitSha: string;
   branch: string;
 }> {
@@ -173,30 +211,51 @@ export async function getRepositoryFingerprint(rootDirectory: string): Promise<{
 
     // Include working-tree dirty state so uncommitted edits invalidate cached snapshots
     try {
-      const { stdout } = await execFileAsync(
-        'git',
-        ['status', '--porcelain', '-uall'],
-        { cwd: rootDirectory, timeout: 2000, maxBuffer: 1024 * 1024 }
-      );
+      const stdout = options?.execGitStatus
+        ? await options.execGitStatus(rootDirectory)
+        : (
+            await execFileAsync(
+              'git',
+              ['status', '--porcelain', '-uall'],
+              {
+                cwd: rootDirectory,
+                timeout: 2000,
+                maxBuffer: 10 * 1024 * 1024,
+                env: {
+                  ...process.env,
+                  GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(rootDirectory)),
+                },
+              }
+            )
+          ).stdout;
       const trimmed = stdout.trimEnd();
       if (trimmed.length > 0) {
         const hash = crypto.createHash('sha256').update(trimmed);
-        const lines = trimmed.split(/\r?\n/).slice(0, 200);
-        for (const line of lines) {
-          const relPath = line.slice(3).trim().replace(/^"|"$/g, '');
-          const arrowIdx = relPath.indexOf(' -> ');
-          const targetRel = arrowIdx >= 0 ? relPath.slice(arrowIdx + 4) : relPath;
-          try {
-            const st = await stat(path.join(rootDirectory, targetRel));
-            hash.update(`|${targetRel}:${st.size}:${Math.trunc(st.mtimeMs)}`);
-          } catch {
-            hash.update(`|${targetRel}:deleted`);
-          }
+        const lines = trimmed.split(/\r?\n/);
+        const statEntries = await statDirtyEntries(rootDirectory, lines);
+        for (const entry of statEntries) {
+          hash.update(entry);
         }
         commitSha = `${commitSha}-dirty-${hash.digest('hex').slice(0, 8)}`;
       }
     } catch {
-      // Ignore if git binary is unavailable or times out
+      // Fall back to stat-based fingerprinting in getOrAnalyzeRepository when git status fails/times out
+      commitSha = 'HEAD';
+    }
+  } else {
+    const cloneMetaPath = path.join(rootDirectory, '.repograph-meta.json');
+    if (existsSync(cloneMetaPath)) {
+      try {
+        const meta = JSON.parse(await readFile(cloneMetaPath, 'utf8')) as {
+          id?: string;
+          createdAt?: number;
+        };
+        if (typeof meta.id === 'string' && typeof meta.createdAt === 'number') {
+          commitSha = `clone-${meta.id}-${meta.createdAt}`;
+        }
+      } catch {
+        // Ignore invalid clone metadata and fall back to stat-based fingerprinting
+      }
     }
   }
 

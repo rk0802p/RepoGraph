@@ -32,4 +32,6 @@ Thumbs.db
 # Vercel & temp directories
 .vercel
 .tmp-*
+audit/
 
+.env*

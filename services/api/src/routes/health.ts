@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { config } from '../config/index.js';
 
 export const healthRouter = Router();
 
@@ -8,5 +9,6 @@ healthRouter.get('/', (_req: Request, res: Response) => {
     service: 'RepoGraph API',
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
+    serverless: config.isServerless,
   });
 });

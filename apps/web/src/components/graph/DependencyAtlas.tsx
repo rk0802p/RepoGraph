@@ -15,7 +15,14 @@ import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../ap
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
+  buildCytoscapeElements,
+  FOLDER_GROUPING_THRESHOLD,
+  groupNodesByAdaptiveFolders,
+} from "../../utils/graphElements";
+import {
   animateFitWithSafeZoom,
+  applyIncrementalFolderChange,
+  runLayoutOffMainThread,
   runLayoutWithSafeFit,
   type GraphLayoutName,
 } from "./graphLayouts";
@@ -69,6 +76,15 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   layoutNameRef.current = layoutName;
   const [viewMode, setViewMode] = useState<"map" | "symbols" | "imports">("map");
   const [zoomLevel, setZoomLevel] = useState(75);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [isLayoutRunning, setIsLayoutRunning] = useState(false);
+  const [pendingExpandAllCount, setPendingExpandAllCount] = useState<number | null>(null);
+
+  // Reset folder expansion when the underlying repository graph changes
+  useEffect(() => {
+    setExpandedFolders(new Set());
+    setPendingExpandAllCount(null);
+  }, [graphData]);
 
   // Sync external activeLayout if provided
   useEffect(() => {
@@ -84,66 +100,71 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   }, [fitTrigger]);
 
-  function getFileBaseName(path: string) {
-    return path.split("/").pop() ?? path;
-  }
+  // Pre-calculate elements for Cytoscape in O(N + E) via Map lookup
+  const {
+    elements,
+    signature: elementsSignature,
+    fileByPath,
+    isGrouped,
+    folderCount,
+  } = useMemo(() => {
+    const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+    if (canPerf) performance.mark("repograph:build-elements:start");
+    const built = buildCytoscapeElements(graphData, files, { expandedFolders });
+    if (canPerf) {
+      performance.mark("repograph:build-elements:end");
+      performance.measure(
+        "repograph:build-elements",
+        "repograph:build-elements:start",
+        "repograph:build-elements:end"
+      );
+    }
+    return built;
+  }, [graphData, files, expandedFolders]);
+  const elementsRef = useRef(elements);
+  elementsRef.current = elements;
+  const fileByPathRef = useRef(fileByPath);
+  fileByPathRef.current = fileByPath;
 
-  // Pre-calculate elements for Cytoscape
-  const elements = useMemo<cytoscape.ElementDefinition[]>(() => {
-    if (!graphData || graphData.nodes.length === 0) return [];
+  const isLargeGraph = (graphData?.nodes.length ?? 0) > FOLDER_GROUPING_THRESHOLD;
+  const prevExpandedRef = useRef<Set<string>>(new Set());
+  const activeGraphRef = useRef<DependencyGraph | null>(null);
 
-    const nodes: cytoscape.ElementDefinition[] = graphData.nodes.map((node) => {
-      const fileObj = files.find((f) => f.path === node.path);
-      const symbolCount = fileObj?.symbols.length ?? 0;
-      const baseName = getFileBaseName(node.path);
-
-      return {
-        data: {
-          id: node.id,
-          label: baseName,
-          fullPath: node.path,
-          language: node.language,
-          extension: node.extension,
-          symbolCount,
-        },
-      };
-    });
-
-    const edges: cytoscape.ElementDefinition[] = graphData.edges.map((edge, idx) => ({
-      data: {
-        id: edge.id || `edge-${idx}`,
-        source: edge.source,
-        target: edge.target,
-        importSource: edge.importSource,
-        startLine: edge.startLine,
-        relationType: edge.relationType || "IMPORTS",
-        resolutionMethod: edge.resolutionMethod || "ast_relative",
-        confidence: edge.confidence || "observed",
-      },
-      classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
-    }));
-
-    return [...nodes, ...edges];
-  }, [graphData, files]);
-
-  // Initialize Cytoscape (separated from layout execution)
+  // Initialize Cytoscape only when the underlying graphData/files change
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || elements.length === 0) return;
+    const currentElements =
+      expandedFolders.size > 0
+        ? buildCytoscapeElements(graphData, files, { expandedFolders: new Set() }).elements
+        : elementsRef.current;
+    if (!container || !graphData || currentElements.length === 0) return;
 
+    activeGraphRef.current = graphData;
+    prevExpandedRef.current = new Set();
     cyRef.current?.destroy();
 
+    const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+    if (canPerf) performance.mark("repograph:cy-init:start");
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const cy = cytoscape({
       container,
-      elements,
-      style: getGraphStyles(theme),
+      elements: currentElements,
+      style: getGraphStyles(theme, { largeGraph: isLargeGraph }),
       minZoom: 0.15,
       maxZoom: 3.5,
       wheelSensitivity: 0.25,
       selectionType: "single",
+      hideEdgesOnViewport: isLargeGraph,
+      textureOnViewport: isLargeGraph,
+      pixelRatio: isLargeGraph ? 1 : Math.min(dpr, 2),
     });
+    if (canPerf) {
+      performance.mark("repograph:cy-init:end");
+      performance.measure("repograph:cy-init", "repograph:cy-init:start", "repograph:cy-init:end");
+    }
 
     cyRef.current = cy;
+    (container as unknown as { __cy?: Core }).__cy = cy;
     if (import.meta.env.DEV && typeof window !== "undefined") {
       (window as unknown as Record<string, unknown>).__cy = cy;
     }
@@ -160,10 +181,27 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Node selection
+    // Node selection & expand/collapse on folder clusters
     cy.on("tap", "node", (evt) => {
+      const folderKey = evt.target.data("folderKey") as string | undefined;
+      if (
+        folderKey &&
+        (evt.target.data("isFolderCluster") || evt.target.data("isFolderExpanded"))
+      ) {
+        setExpandedFolders((prev) => {
+          const next = new Set(prev);
+          if (next.has(folderKey)) {
+            next.delete(folderKey);
+          } else {
+            next.add(folderKey);
+          }
+          return next;
+        });
+        return;
+      }
+
       const fullPath = evt.target.data("fullPath") as string;
-      const file = filesRef.current.find((f) => f.path === fullPath);
+      const file = fileByPathRef.current.get(fullPath) ?? filesRef.current.find((f) => f.path === fullPath);
       onSelectFileRef.current(file ?? null);
     });
 
@@ -174,10 +212,20 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       }
     });
 
-    // Run initial layout with safe fit
-    runLayoutWithSafeFit(cy, layoutNameRef.current || initialLayoutRef.current, 40, 0.75);
+    // Run layout off the main thread (with safe fallback on recursion/worker errors)
+    const cancelLayout = runLayoutOffMainThread(
+      cy,
+      currentElements,
+      layoutNameRef.current || initialLayoutRef.current,
+      {
+        padding: 40,
+        minReadableZoom: 0.75,
+        onProgress: setIsLayoutRunning,
+      }
+    );
 
     return () => {
+      cancelLayout();
       resizeObserver.disconnect();
       cy.destroy();
       if (cyRef.current === cy) {
@@ -190,7 +238,35 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       }
     };
-  }, [elements]);
+  }, [graphData, files]);
+
+  // Incrementally apply folder expand/collapse without cy.destroy() or full re-layout
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed() || activeGraphRef.current !== graphData) return;
+
+    const prev = prevExpandedRef.current;
+    if (
+      prev.size === expandedFolders.size &&
+      Array.from(expandedFolders).every((k) => prev.has(k))
+    ) {
+      return;
+    }
+    prevExpandedRef.current = new Set(expandedFolders);
+
+    return applyIncrementalFolderChange(
+      cy,
+      elementsRef.current,
+      prev,
+      expandedFolders,
+      layoutNameRef.current || initialLayoutRef.current,
+      {
+        padding: 40,
+        minReadableZoom: 0.75,
+        onProgress: setIsLayoutRunning,
+      }
+    );
+  }, [expandedFolders, elementsSignature]);
 
   // Run layout when layoutName changes without destroying Cytoscape instance
   const isFirstLayoutEffect = useRef(true);
@@ -201,15 +277,19 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
     const cy = cyRef.current;
     if (!cy || cy.destroyed() || cy.elements().length === 0) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
+    return runLayoutOffMainThread(cy, elementsRef.current, layoutName, {
+      padding: 40,
+      minReadableZoom: 0.75,
+      onProgress: setIsLayoutRunning,
+    });
   }, [layoutName]);
 
   // Sync theme changes without resetting layout or zoom
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || cy.destroyed()) return;
-    cy.style(getGraphStyles(theme)).update();
-  }, [theme]);
+    cy.style(getGraphStyles(theme, { largeGraph: isLargeGraph })).update();
+  }, [theme, isLargeGraph]);
 
   // Apply viewMode ("map" | "symbols" | "imports") styling
   useEffect(() => {
@@ -535,8 +615,42 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
               title="Re-run layout"
             >
               <RotateCcw size={13} />
-              <span>Rearrange</span>
+              <span>{isLayoutRunning ? "Computing layout..." : "Rearrange"}</span>
             </button>
+
+            {isGrouped && (
+              <>
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  onClick={() => setExpandedFolders(new Set())}
+                  title={`Grouped into ${folderCount} folders (click any folder node to expand)`}
+                >
+                  <span>
+                    {expandedFolders.size > 0
+                      ? `Collapse folders (${expandedFolders.size} open)`
+                      : `${folderCount} folders`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  onClick={() => {
+                    if (!graphData) return;
+                    const projectedVisible = graphData.nodes.length + folderCount;
+                    if (projectedVisible > 500) {
+                      setPendingExpandAllCount(projectedVisible);
+                      return;
+                    }
+                    const allKeys = Array.from(groupNodesByAdaptiveFolders(graphData.nodes).keys());
+                    setExpandedFolders(new Set(allKeys));
+                  }}
+                  title="Expand all folder clusters"
+                >
+                  <span>Expand all</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -573,6 +687,53 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
       {/* Main Canvas Area */}
       <div className="atlas-canvas-container">
+        {pendingExpandAllCount !== null && graphData && (
+          <div
+            role="alert"
+            style={{
+              position: "absolute",
+              top: 12,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 40,
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              padding: "8px 14px",
+              borderRadius: 6,
+              background: theme === "dark" ? "#1E1E1C" : "#FFFFFF",
+              border: `1px solid ${theme === "dark" ? "#4A4944" : "#D4D2CE"}`,
+              boxShadow: "0 4px 16px rgba(0,0,0,0.14)",
+              fontSize: 12,
+              color: theme === "dark" ? "#F7F6F5" : "#191919",
+            }}
+          >
+            <span>
+              Expanding all folders will render{" "}
+              <strong>{pendingExpandAllCount.toLocaleString()}</strong> nodes (~
+              {Math.max(2, Math.round(0.009 * pendingExpandAllCount))}s estimated layout).
+            </span>
+            <button
+              type="button"
+              className="action-pill-btn"
+              onClick={() => setPendingExpandAllCount(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="action-pill-btn"
+              style={{ fontWeight: 600 }}
+              onClick={() => {
+                setPendingExpandAllCount(null);
+                const allKeys = Array.from(groupNodesByAdaptiveFolders(graphData.nodes).keys());
+                setExpandedFolders(new Set(allKeys));
+              }}
+            >
+              Continue
+            </button>
+          </div>
+        )}
         <div className="cytoscape-element" ref={containerRef} />
 
         {/* Empty State */}

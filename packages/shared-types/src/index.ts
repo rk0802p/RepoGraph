@@ -313,6 +313,7 @@ export interface ApiHealth {
   service: string;
   uptimeSeconds: number;
   timestamp: string;
+  serverless?: boolean;
 }
 
 export interface CodeSymbol {
@@ -330,6 +331,7 @@ export interface CodeImport {
   isDynamic?: boolean;
   isTypeOnly?: boolean;
   importedNames?: string[];
+  importAliases?: Record<string, string>;
 }
 
 export interface SymbolReference {
@@ -337,6 +339,8 @@ export interface SymbolReference {
   targetName: string;
   relationType: 'CALLS' | 'EXTENDS' | 'IMPLEMENTS';
   line: number;
+  receiverName?: string;
+  receiverType?: string;
 }
 
 export interface ResolvedImport extends CodeImport {

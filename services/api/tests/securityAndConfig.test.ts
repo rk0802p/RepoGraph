@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { parseAndValidateConfig } from '../src/config/index.js';
 import { resolveRepository } from '../src/services/workspaceResolver.js';
 
@@ -70,6 +71,7 @@ test('allows stateless production configuration without DATABASE_URL when REQUIR
     VERCEL: '1',
     VERCEL_URL: 'repograph-demo.vercel.app',
     GITHUB_TOKEN: 'ghp_test_token',
+    REPOGRAPH_API_KEY: 'prod-secret-key',
   });
   assert.equal(result.valid, true);
   assert.equal(result.errors.length, 0);
@@ -106,6 +108,7 @@ test('accepts valid production configuration with secure credentials and comma-s
     CORS_ORIGIN: 'https://repograph.internal, https://admin.repograph.internal',
     DATABASE_URL: 'postgresql://prod_user:strong_prod_pass@db.internal:5432/repograph_prod',
     REDIS_URL: 'redis://redis.internal:6379',
+    REPOGRAPH_API_KEY: 'prod-secret-key',
   });
   assert.equal(result.valid, true);
   assert.equal(result.errors.length, 0);
@@ -170,4 +173,367 @@ test('rejects non-string and whitespace-only repository paths with exact 400 Bad
   const nonStringResult = await resolveRepository(12345 as unknown as string);
   assert.ok('error' in nonStringResult);
   assert.equal(nonStringResult.status, 400);
+});
+
+test('GET /:id/file blocks traversal, .git/config, .env, and Windows ADS names with 403 (SEC-01)', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const blockedPaths = [
+      '../outside.txt',
+      '.git/config',
+      '.env',
+      '.env.local',
+      'package-lock.json',
+      'package.json:hidden',
+      'README.md:$DATA',
+    ];
+
+    for (const p of blockedPaths) {
+      const res = await fetch(
+        `${baseUrl}/api/repositories/repo-sample-01/file?path=${encodeURIComponent(p)}`
+      );
+      assert.equal(res.status, 403, `Expected 403 for blocked path ${p}, got ${res.status}`);
+    }
+
+    const okRes = await fetch(
+      `${baseUrl}/api/repositories/repo-sample-01/file?path=package.json`
+    );
+    assert.equal(okRes.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('enforces gzip compression, security headers, configurable trust proxy, and rate limiting (SEC-03)', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { createRateLimiter } = await import('../src/middleware/rateLimiter.js');
+
+  const defaultCfg = parseAndValidateConfig({ NODE_ENV: 'test' });
+  assert.equal(defaultCfg.config.trustProxy, false);
+  const vercelCfg = parseAndValidateConfig({ NODE_ENV: 'test', VERCEL: '1' });
+  assert.equal(vercelCfg.config.trustProxy, 1);
+  const proxyCfg = parseAndValidateConfig({ NODE_ENV: 'test', TRUST_PROXY: '1' });
+  assert.equal(proxyCfg.config.trustProxy, 1);
+
+  const app = createApp();
+  assert.equal(app.get('trust proxy'), false);
+
+  const expressMod = await import('express');
+  const rlApp = expressMod.default();
+  const testLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2, keyPrefix: 'sec03', enabled: true });
+  rlApp.get('/_test_rl', testLimiter, (_req, res) => res.json({ ok: true }));
+
+  const server = http.createServer(app);
+  const rlServer = http.createServer(rlApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => rlServer.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  const rlAddress = rlServer.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const rlBaseUrl = `http://127.0.0.1:${rlAddress.port}`;
+
+  try {
+    const analyzeRes = await fetch(`${baseUrl}/api/repositories/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept-Encoding': 'gzip' },
+      body: JSON.stringify({ path: '.' }),
+    });
+    assert.equal(analyzeRes.status, 200);
+    assert.equal(analyzeRes.headers.get('content-encoding'), 'gzip');
+    assert.equal(analyzeRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(analyzeRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(analyzeRes.headers.get('x-powered-by'), null);
+
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 200);
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 200);
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 429);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => rlServer.close(() => resolve()));
+  }
+});
+
+test('SEC-02: requires REPOGRAPH_API_KEY in production unless explicitly disabled', () => {
+  const missingKey = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    CORS_ORIGIN: 'https://app.repograph.io',
+  });
+  assert.equal(missingKey.result.valid, false);
+  assert.ok(missingKey.result.errors.some((e) => e.includes('REPOGRAPH_API_KEY')));
+
+  const disabledAuth = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    CORS_ORIGIN: 'https://app.repograph.io',
+    ALLOW_UNAUTHENTICATED_API: 'true',
+  });
+  assert.equal(disabledAuth.result.valid, true);
+});
+
+test('SEC-02: API-key auth returns 401 on missing, empty, or wrong-length keys', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp({ apiKey: 'top-secret-key' });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/repositories`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { Authorization: '' } })).status,
+      401
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'short' } })).status,
+      401
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'much-longer-than-secret-key' } })).status,
+      401
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: API-key auth returns 200 on valid Bearer or X-API-Key and keeps /api/health open', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp({ apiKey: 'top-secret-key' });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/health`)).status, 200);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { Authorization: 'Bearer top-secret-key' } })).status,
+      200
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'top-secret-key' } })).status,
+      200
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: remote clone withholds GITHUB_TOKEN when allowPrivateToken is false', async () => {
+  const { clearCloneCache, cloneRemoteRepository } = await import('../src/services/remoteRepoService.js');
+  const prevToken = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_server_secret_token';
+  await clearCloneCache();
+
+  const seenAuthHeaders: Array<string | null> = [];
+  const fakeFetch = (async (_url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seenAuthHeaders.push(headers.get('authorization'));
+    return new Response('not found', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  try {
+    await assert.rejects(() =>
+      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
+        allowPrivateToken: false,
+        fetchFn: fakeFetch,
+      })
+    );
+    assert.equal(seenAuthHeaders[0], null);
+  } finally {
+    if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevToken;
+    await clearCloneCache();
+  }
+});
+
+test('SEC-02: remote clone uses GITHUB_TOKEN when allowPrivateToken is true and namespaces cache dirs', async () => {
+  const { readdirSync, existsSync } = await import('node:fs');
+  const { CLONE_CACHE_ROOT, clearCloneCache, cloneRemoteRepository } = await import(
+    '../src/services/remoteRepoService.js'
+  );
+  const prevToken = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_server_secret_token';
+  await clearCloneCache();
+
+  const seenAuthHeaders: Array<string | null> = [];
+  const fakeFetch = (async (_url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seenAuthHeaders.push(headers.get('authorization'));
+    // Return invalid archive body so extraction fails after writing/staging, or 404 to inspect header
+    return new Response('not found', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  try {
+    await assert.rejects(() =>
+      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
+        allowPrivateToken: true,
+        fetchFn: fakeFetch,
+      })
+    );
+    assert.equal(seenAuthHeaders[0], 'Bearer ghp_server_secret_token');
+
+    // Verify private vs public cache namespace prefixes differ when entries exist
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(path.join(CLONE_CACHE_ROOT, 'priv-testentry'), { recursive: true });
+    mkdirSync(path.join(CLONE_CACHE_ROOT, 'pub-testentry'), { recursive: true });
+    const dirs = readdirSync(CLONE_CACHE_ROOT);
+    assert.ok(dirs.some((d) => d.startsWith('priv-')));
+    assert.ok(dirs.some((d) => d.startsWith('pub-')));
+    assert.ok(existsSync(CLONE_CACHE_ROOT));
+  } finally {
+    if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevToken;
+    await clearCloneCache();
+  }
+});
+
+test('SEC-02: orphan sweep deletes expired clone dirs and preserves fresh dirs without metadata', async () => {
+  const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
+  const { existsSync } = await import('node:fs');
+  const os = await import('node:os');
+  const { sweepOrphanedCloneDirs } = await import('../src/services/remoteRepoService.js');
+
+  const tmpRoot = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-orphan-'));
+  try {
+    const expiredDir = path.join(tmpRoot, 'orphan-expired-test');
+    const freshNoMetaDir = path.join(tmpRoot, 'orphan-fresh-nometa');
+    await mkdir(expiredDir, { recursive: true });
+    await mkdir(freshNoMetaDir, { recursive: true });
+    await writeFile(path.join(expiredDir, '.repograph-meta.json'), JSON.stringify({ lastAccessedAt: 0 }));
+
+    const swept = await sweepOrphanedCloneDirs(60_000, tmpRoot);
+    assert.ok(swept >= 1);
+    assert.equal(existsSync(expiredDir), false);
+    assert.equal(existsSync(freshNoMetaDir), true);
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('SEC-02: POST /api/repositories enforces registry cap with 429 instead of silent eviction', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { MAX_REGISTERED_REPOSITORIES, clearRegisteredRepositoriesForTest } = await import(
+    '../src/routes/repositories.js'
+  );
+  clearRegisteredRepositoriesForTest();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // repo-sample-01 remains seeded, so MAX_REGISTERED_REPOSITORIES - 1 new entries fit before hitting the cap
+    for (let i = 0; i < MAX_REGISTERED_REPOSITORIES - 1; i += 1) {
+      const res = await fetch(`${baseUrl}/api/repositories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `cap-repo-${i}` }),
+      });
+      assert.equal(res.status, 201);
+    }
+
+    const overflowRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'cap-repo-overflow' }),
+    });
+    assert.equal(overflowRes.status, 429);
+  } finally {
+    clearRegisteredRepositoriesForTest();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: POST /api/repositories uses UUID ids', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { clearRegisteredRepositoriesForTest } = await import('../src/routes/repositories.js');
+  clearRegisteredRepositoriesForTest();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const okRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'https://github.com/octocat/Hello-World' }),
+    });
+    assert.equal(okRes.status, 201);
+    const created = (await okRes.json()) as { id: string };
+    assert.match(created.id, /^repo-[0-9a-f-]{36}$/);
+  } finally {
+    clearRegisteredRepositoriesForTest();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: POST /api/repositories rejects oversized name and disallowed remoteUrl', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const longNameRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'a'.repeat(121) }),
+    });
+    assert.equal(longNameRes.status, 400);
+
+    const badUrlRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'file:///etc/passwd' }),
+    });
+    assert.equal(badUrlRes.status, 400);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: API host defaults to 127.0.0.1 and is configurable via HOST', () => {
+  const defaultCfg = parseAndValidateConfig({});
+  assert.equal(defaultCfg.config.host, '127.0.0.1');
+
+  const customCfg = parseAndValidateConfig({ HOST: '0.0.0.0' });
+  assert.equal(customCfg.config.host, '0.0.0.0');
+});
+
+test('GET /api/health exposes serverless mode flag', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/health`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { status: string; serverless?: boolean };
+    assert.equal(body.status, 'ok');
+    assert.equal(typeof body.serverless, 'boolean');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

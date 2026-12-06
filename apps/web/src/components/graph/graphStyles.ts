@@ -90,12 +90,20 @@ export const GRAPH_PALETTES: Record<GraphTheme, GraphPalette> = {
   },
 };
 
+export interface GraphStyleOptions {
+  largeGraph?: boolean;
+}
+
 /**
  * RepoGraph — Cytoscape Graph Stylesheet Specification
  * Direction: Cognition Editorial (Sharp 0px geometry, warm stone + electric cobalt)
  */
-export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
+export function getGraphStyles(
+  theme: GraphTheme = "light",
+  options: GraphStyleOptions = {}
+): StylesheetStyle[] {
   const p = GRAPH_PALETTES[theme];
+  const largeGraph = Boolean(options.largeGraph);
 
   return [
     // 1. BASE NODE
@@ -119,7 +127,7 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
         "border-width": 1,
         "border-color": p.nodeBorder,
         "overlay-opacity": 0,
-        "min-zoomed-font-size": 8,
+        "min-zoomed-font-size": largeGraph ? 10 : 8,
       },
     },
 
@@ -263,32 +271,46 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
     // 8. EDGES
     {
       selector: "edge",
-      style: {
-        width: 1.5,
-        "line-color": p.edgeDefault,
-        "target-arrow-color": p.edgeDefault,
-        "target-arrow-shape": "triangle",
-        "curve-style": "bezier",
-        "arrow-scale": 0.85,
-        opacity: 0.85,
-        "line-cap": "round",
-      },
+      style: largeGraph
+        ? {
+            width: 1,
+            "line-color": p.edgeDefault,
+            "target-arrow-shape": "none",
+            "curve-style": "haystack",
+            opacity: 0.6,
+          }
+        : {
+            width: 1.5,
+            "line-color": p.edgeDefault,
+            "target-arrow-color": p.edgeDefault,
+            "target-arrow-shape": "triangle",
+            "curve-style": "bezier",
+            "arrow-scale": 0.85,
+            opacity: 0.85,
+            "line-cap": "round",
+          },
     },
     {
       selector: "edge.edge-cross-pkg",
-      style: {
-        "line-style": "dashed",
-        "line-dash-pattern": [6, 3],
-        width: 1.75,
-        "line-color": p.edgeCrossPkg,
-        "target-arrow-color": p.edgeCrossPkg,
-      },
+      style: largeGraph
+        ? {
+            width: 1.25,
+            "line-color": p.edgeCrossPkg,
+          }
+        : {
+            "line-style": "dashed",
+            "line-dash-pattern": [6, 3],
+            width: 1.75,
+            "line-color": p.edgeCrossPkg,
+            "target-arrow-color": p.edgeCrossPkg,
+          },
     },
     {
       selector: "edge:selected, edge.edge-outgoing",
       style: {
         "line-color": p.edgeOutgoing,
         "target-arrow-color": p.edgeOutgoing,
+        "target-arrow-shape": "triangle",
         width: 2,
         opacity: 1,
         "arrow-scale": 1,
@@ -300,6 +322,7 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
       style: {
         "line-color": p.edgeIncoming,
         "target-arrow-color": p.edgeIncoming,
+        "target-arrow-shape": "triangle",
         width: 2,
         opacity: 1,
         "arrow-scale": 1,
@@ -339,6 +362,38 @@ export function getGraphStyles(theme: GraphTheme = "light"): StylesheetStyle[] {
       selector: "edge.dimmed",
       style: {
         opacity: 0.1,
+      },
+    },
+    {
+      selector: "node.folder-cluster",
+      style: {
+        shape: "round-rectangle",
+        width: 170,
+        height: 44,
+        "border-width": 2,
+        "border-style": "dashed",
+        "font-weight": 600,
+      },
+    },
+    {
+      selector: "node.folder-expanded",
+      style: {
+        shape: "round-rectangle",
+        "background-opacity": 0.08,
+        "border-style": "dashed",
+        "border-width": 1.5,
+        "text-valign": "top",
+        "text-margin-y": -6,
+        "font-weight": 600,
+        padding: "16px",
+      },
+    },
+    {
+      selector: "edge.folder-edge",
+      style: {
+        "line-style": "dashed",
+        width: 1.8,
+        opacity: 0.75,
       },
     },
   ];

@@ -16,6 +16,7 @@
     "build:vercel": "npm --workspace=@repograph/shared-types run build && npm --workspace=web run build",
     "typecheck": "npm --workspace=@repograph/shared-types run build && npm --workspace=@repograph/shared-types run typecheck && npm --workspace=api run typecheck && npm --workspace=web run build",
     "lint": "npm run lint --workspaces --if-present",
+    "pretest": "npm --workspace=@repograph/shared-types run build",
     "test": "npm run test --workspaces --if-present",
     "benchmark": "tsx scripts/benchmark.ts",
     "accuracy": "tsx scripts/edge-accuracy.ts",

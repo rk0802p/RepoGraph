@@ -174,3 +174,67 @@ def complex_fn(
   assert.equal(sym.startLine, 2);
   assert.equal(sym.endLine, 5);
 });
+
+test("REL-02: MCP returns -32602 for unknown tool and handles null JSON lines without crashing", async () => {
+  const unknownToolResp = await handleMcpMessage({
+    jsonrpc: "2.0",
+    id: 42,
+    method: "tools/call",
+    params: { name: "nonexistent_tool", arguments: { repoPath: "/nonexistent/path" } },
+  });
+  assert.ok(unknownToolResp?.error);
+  assert.equal(unknownToolResp.id, 42);
+  assert.equal(unknownToolResp.error.code, -32602);
+
+  const nullResp = await handleMcpMessage(null as unknown as Parameters<typeof handleMcpMessage>[0]);
+  assert.ok(nullResp?.error);
+  assert.equal(nullResp.id, null);
+  assert.equal(nullResp.error.code, -32600);
+
+  // Also verify stdio MCP loop survives a literal `null` JSON line without crashing
+  const { spawnSync } = await import("node:child_process");
+  const cliPath = path.resolve(process.cwd(), "src/cli.ts");
+  const proc = spawnSync(process.execPath, ["--import", "tsx", cliPath, "mcp", "."], {
+    input: 'null\n{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"bogus","arguments":{}}}\n',
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.equal(proc.status, 0, proc.stderr);
+  const lines = proc.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l) as { id: number | null; error?: { code: number } });
+  assert.equal(lines[0].error?.code, -32600);
+  assert.equal(lines[1].id, 9);
+  assert.equal(lines[1].error?.code, -32602);
+});
+
+test("CI-01: CLI impact accepts multiple files via --repo and preserves single-file [repoPath] usage", async () => {
+  const { runCli } = await import("../src/cli.js");
+  const singleRes = await runCli([
+    "impact",
+    "services/api/src/routes/health.ts",
+    ".",
+    "--format",
+    "json",
+  ]);
+  assert.equal(singleRes.exitCode, 0, singleRes.stderr);
+
+  const res = await runCli([
+    "impact",
+    "services/api/src/routes/health.ts",
+    "services/api/src/routes/search.ts",
+    "--repo",
+    ".",
+    "--format",
+    "json",
+  ]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  const parsed = JSON.parse(res.stdout) as { changedFile: string; totalImpactedFiles: number };
+  assert.ok(parsed.totalImpactedFiles >= 1);
+
+  const ambiguousRes = await runCli([
+    "impact",
+    "services/api/src/routes/health.ts",
+    "services/api/src/routes/search.ts",
+  ]);
+  assert.equal(ambiguousRes.exitCode, 1);
+  assert.ok(ambiguousRes.stderr.includes("--repo"));
+});

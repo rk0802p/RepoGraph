@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import path from 'node:path';
 import { createApp } from '../src/app.js';
+import { findMonorepoRoot } from '../src/config/index.js';
 import { snapshotStore } from '../src/services/snapshotStore.js';
 
 test('POST and GET /api/repositories/:id/impact-reports persist and retrieve saved reports', async () => {
@@ -68,8 +70,9 @@ test('POST and GET /api/repositories/:id/impact-reports persist and retrieve sav
       repositoryId: string;
       report: { changedFile: string; totalImpactedFiles: number };
     };
+    const expectedRepoName = path.basename(findMonorepoRoot(process.cwd()));
     assert.ok(postBody.id.startsWith('impact-'));
-    assert.equal(postBody.repositoryId, 'RepoGraph');
+    assert.equal(postBody.repositoryId, expectedRepoName);
     assert.equal(postBody.report.changedFile, sampleReport.changedFile);
     assert.equal(postBody.report.totalImpactedFiles, 2);
 
@@ -81,7 +84,7 @@ test('POST and GET /api/repositories/:id/impact-reports persist and retrieve sav
       repository: string;
       reports: Array<{ id: string }>;
     };
-    assert.equal(getBody.repository, 'RepoGraph');
+    assert.equal(getBody.repository, expectedRepoName);
     assert.equal(getBody.reports.length, 1);
     assert.equal(getBody.reports[0].id, postBody.id);
   } finally {

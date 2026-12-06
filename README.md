@@ -198,12 +198,28 @@ npm run benchmark
 
 # Run self-analysis edge accuracy check (vs. TypeScript compiler resolution)
 npm run accuracy
+
+# CLI usage (single-file backward-compatible or multi-file impact)
+npm run -s repograph -- impact <file> [repoPath] --format markdown
+npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 ```
 
 ---
 
 ### Operational Model (v0.1.0)
 - **Default Execution Mode**: RepoGraph operates in high-performance **Direct-on-Disk & In-Memory Mode**. File scanning, Tree-sitter AST extraction, import resolution, and BFS change-impact traversals execute via fast native bindings in the Node API service without requiring an external database to run.
+- **Reverse Proxy (`TRUST_PROXY`)**: Defaults to `false` locally and `1` on serverless platforms (e.g. Vercel). Set `TRUST_PROXY=1` in `.env` when deploying behind nginx, Caddy, or a cloud load balancer so rate-limiting uses `X-Forwarded-For` safely.
+- **Host Binding (`HOST`)**: Defaults to `127.0.0.1` for local safety. Set `HOST=0.0.0.0` in Docker or VPS deployments so the API listens on the container/host network interface.
+- **API & Web Authentication in Production**: `REPOGRAPH_API_KEY` is required when `NODE_ENV=production` (unless `ALLOW_UNAUTHENTICATED_API=true` is explicitly set for internal-only/demo deployments). The React web app (`apps/web`) never embeds `VITE_*` API secrets in the browser bundle; in production, deploy behind a same-origin reverse proxy (e.g., nginx or Vercel edge middleware) that injects `Authorization: Bearer $REPOGRAPH_API_KEY` server-side, or run with `ALLOW_UNAUTHENTICATED_API=true` on a private network.
+- **Vercel Demo Environment Variables**:
+
+| Variable | Recommended Value | Reason |
+|---|---|---|
+| `NODE_ENV` | `production` | Enables production validation |
+| `ALLOW_UNAUTHENTICATED_API` | `true` | Allows public demo UI without `REPOGRAPH_API_KEY` |
+| `TRUST_PROXY` | `1` (auto-default on Vercel) | Uses `X-Forwarded-For` for per-client rate limiting |
+| `GITHUB_TOKEN` | *(unset)* | Prevents private-repo token exposure in public demo |
+| `MAX_FILES` | `2000` (auto-capped in serverless) | Keeps AST analysis within serverless memory/timeout |
 - **Enterprise Infrastructure (Blueprint)**: The included PostgreSQL 16 + `pgvector` migration (`0001_initial_schema.sql`) and Redis container services provide the persistence and queueing blueprint for multi-tenant repositories, persistent vector embeddings, and background worker offloading.
 
 ---

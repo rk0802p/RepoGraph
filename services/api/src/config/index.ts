@@ -15,13 +15,17 @@ export interface AppLimits {
 
 export interface AppConfig {
   port: number;
+  host: string;
   nodeEnv: SupportedEnvironment;
   isServerless: boolean;
+  trustProxy: boolean | number | string;
   corsOrigin: string;
   databaseUrl: string;
   redisUrl: string;
   repositoryWorkspace: string;
   githubToken?: string;
+  apiKey?: string;
+  allowUnauthenticatedApi: boolean;
   limits: AppLimits;
 }
 
@@ -204,16 +208,40 @@ export function parseAndValidateConfig(
   }
 
   const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
+  const apiKey = rawEnv.REPOGRAPH_API_KEY?.trim() || undefined;
+  const allowUnauthenticatedApi = rawEnv.ALLOW_UNAUTHENTICATED_API?.trim().toLowerCase() === 'true';
+
+  if (nodeEnv === 'production' && !apiKey && !allowUnauthenticatedApi) {
+    errors.push(
+      'REPOGRAPH_API_KEY must be configured in production (or set ALLOW_UNAUTHENTICATED_API=true to explicitly disable).'
+    );
+  }
+  const rawTrustProxy = rawEnv.TRUST_PROXY?.trim();
+  const trustProxy: boolean | number | string = !rawTrustProxy
+    ? isServerless
+      ? 1
+      : false
+    : rawTrustProxy.toLowerCase() === 'false' || rawTrustProxy === '0'
+      ? false
+      : rawTrustProxy.toLowerCase() === 'true'
+        ? true
+        : /^\d+$/.test(rawTrustProxy)
+          ? Number(rawTrustProxy)
+          : rawTrustProxy;
 
   const parsedConfig: AppConfig = {
     port,
+    host: rawEnv.HOST?.trim() || '127.0.0.1',
     nodeEnv,
     isServerless,
+    trustProxy,
     corsOrigin,
     databaseUrl,
     redisUrl,
     repositoryWorkspace,
     ...(githubToken ? { githubToken } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    allowUnauthenticatedApi,
     limits: {
       maxFiles,
       maxDepth,

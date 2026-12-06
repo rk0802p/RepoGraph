@@ -8,11 +8,18 @@ import {
 } from '@repograph/shared-types';
 import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
+import { createRateLimiter } from '../middleware/rateLimiter.js';
 
 export const graphRouter = Router();
 
+const graphLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'graph',
+});
+
 // GET /api/repositories/:id/graph
-graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
+graphRouter.get('/:id/graph', graphLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepositoryByParam(req.params.id as string);
 
@@ -25,7 +32,11 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     const depth = Math.max(1, Math.min(5, Number(req.query.depth) || 2));
 
     // Analyze repository with real Tree-sitter parser (using fingerprint cache when available)
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const depGraph = analysis.graph;
 
     const allSymbols: IndexedSymbol[] = [];
@@ -91,59 +102,9 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
       }
     }
 
-    // Resolve symbol-level CALLS, EXTENDS, IMPLEMENTS edges
-    const seenSymbolEdges = new Set<string>();
-    for (const file of analysis.files) {
-      if (!file.references || file.references.length === 0) continue;
-      const sourceFileSyms = symbolsByFileAndName.get(file.path);
-      if (!sourceFileSyms) continue;
-
-      for (const ref of file.references) {
-        const sourceSym = sourceFileSyms.get(ref.sourceSymbol);
-        if (!sourceSym) continue;
-
-        let targetSym: IndexedSymbol | undefined = sourceFileSyms.get(ref.targetName);
-        if (!targetSym) {
-          for (const imp of file.resolvedImports) {
-            if (!imp.resolvedPath) continue;
-            if (
-              imp.importedNames &&
-              imp.importedNames.length > 0 &&
-              !imp.importedNames.includes(ref.targetName)
-            ) {
-              continue;
-            }
-            const candidate = symbolsByFileAndName.get(imp.resolvedPath)?.get(ref.targetName);
-            if (candidate && candidate.isExported) {
-              targetSym = candidate;
-              break;
-            }
-          }
-        }
-
-        if (!targetSym || targetSym.id === sourceSym.id) continue;
-        const edgeId = `edge:${ref.relationType.toLowerCase()}:${sourceSym.id}:${targetSym.id}`;
-        if (seenSymbolEdges.has(edgeId)) continue;
-        seenSymbolEdges.add(edgeId);
-
-        allEdges.push({
-          id: edgeId,
-          revisionId: 'HEAD',
-          sourceId: sourceSym.id,
-          targetId: targetSym.id,
-          relationType: ref.relationType,
-          resolutionMethod: 'ast_syntax',
-          confidence: 'observed',
-          sourceSpan: {
-            startLine: ref.line,
-            startColumn: 0,
-            endLine: ref.line,
-            endColumn: 0,
-          },
-          rationale: `${ref.sourceSymbol} ${ref.relationType.toLowerCase()} ${ref.targetName} at line ${ref.line}`,
-        });
-      }
-    }
+    // Resolve symbol-level CALLS, EXTENDS, IMPLEMENTS edges (with aliases, barrel re-exports, and obj.method())
+    const symbolEdges = resolveSymbolEdgesForGraph(analysis.files, symbolsByFileAndName);
+    allEdges.push(...symbolEdges);
 
     // Map resolved imports to GraphEdges
     for (const edge of depGraph.edges) {
@@ -167,9 +128,16 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     }
 
     // Determine root node for neighborhood extraction
-    const rootSymbol =
-      allSymbols.find((s) => s.id === requestedSymbolId || s.name === requestedSymbolId) ||
-      allSymbols[0];
+    const rootSymbol = requestedSymbolId
+      ? allSymbols.find((s) => s.id === requestedSymbolId || s.name === requestedSymbolId)
+      : allSymbols[0];
+
+    if (requestedSymbolId && !rootSymbol) {
+      res.status(404).json({
+        error: `Symbol "${requestedSymbolId}" was not found in repository graph.`,
+      });
+      return;
+    }
 
     if (!rootSymbol) {
       res.status(200).json({
@@ -242,3 +210,145 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     res.status(500).json({ error: 'Failed to retrieve graph neighborhood' });
   }
 });
+
+export function resolveSymbolEdgesForGraph(
+  files: Array<{
+    path: string;
+    references?: Array<{
+      sourceSymbol: string;
+      targetName: string;
+      relationType: 'CALLS' | 'EXTENDS' | 'IMPLEMENTS';
+      line: number;
+      receiverName?: string;
+      receiverType?: string;
+    }>;
+    resolvedImports: Array<{
+      resolvedPath: string | null;
+      isReExport?: boolean;
+      importedNames?: string[];
+      importAliases?: Record<string, string>;
+    }>;
+  }>,
+  symbolsByFileAndName: Map<string, Map<string, IndexedSymbol>>
+): GraphEdge[] {
+  const edges: GraphEdge[] = [];
+  const fileByPath = new Map(files.map((f) => [f.path, f]));
+
+  const resolveExportedSymbol = (
+    targetFilePath: string,
+    exportName: string,
+    visited: Set<string> = new Set(),
+    depth: number = 0
+  ): IndexedSymbol | undefined => {
+    if (depth > 8) return undefined;
+    const visitKey = `${targetFilePath}:${exportName}`;
+    if (visited.has(visitKey)) return undefined;
+    visited.add(visitKey);
+
+    const direct = symbolsByFileAndName.get(targetFilePath)?.get(exportName);
+    if (direct && direct.isExported) {
+      return direct;
+    }
+
+    const targetFile = fileByPath.get(targetFilePath);
+    if (!targetFile) return undefined;
+
+    for (const imp of targetFile.resolvedImports) {
+      if (!imp.isReExport || !imp.resolvedPath) continue;
+      if (imp.importedNames && imp.importedNames.length > 0 && !imp.importedNames.includes(exportName)) {
+        continue;
+      }
+      const nextName = imp.importAliases?.[exportName] ?? exportName;
+      const reExported = resolveExportedSymbol(imp.resolvedPath, nextName, visited, depth + 1);
+      if (reExported) return reExported;
+    }
+    return undefined;
+  };
+
+  const seenSymbolEdges = new Set<string>();
+  for (const file of files) {
+    if (!file.references || file.references.length === 0) continue;
+    const sourceFileSyms = symbolsByFileAndName.get(file.path);
+    if (!sourceFileSyms) continue;
+
+    for (const ref of file.references) {
+      const sourceSym = sourceFileSyms.get(ref.sourceSymbol);
+      if (!sourceSym) continue;
+
+      let targetSym: IndexedSymbol | undefined =
+        (ref.receiverType ? sourceFileSyms.get(`${ref.receiverType}.${ref.targetName}`) : undefined) ??
+        sourceFileSyms.get(ref.targetName);
+
+      if (!targetSym) {
+        for (const imp of file.resolvedImports) {
+          if (!imp.resolvedPath || imp.isReExport) continue;
+
+          if (ref.receiverType) {
+            const exportedClass = imp.importAliases?.[ref.receiverType] ?? ref.receiverType;
+            if (
+              !imp.importedNames ||
+              imp.importedNames.length === 0 ||
+              imp.importedNames.includes(ref.receiverType) ||
+              imp.importedNames.includes(exportedClass)
+            ) {
+              const methodSym = resolveExportedSymbol(imp.resolvedPath, `${exportedClass}.${ref.targetName}`);
+              if (methodSym) {
+                targetSym = methodSym;
+                break;
+              }
+            }
+          }
+
+          const exportedName = imp.importAliases?.[ref.targetName] ?? ref.targetName;
+          const matchesImportFilter =
+            !imp.importedNames ||
+            imp.importedNames.length === 0 ||
+            imp.importedNames.includes(ref.targetName) ||
+            imp.importedNames.includes(exportedName) ||
+            (ref.receiverName ? imp.importedNames.includes(ref.receiverName) : false);
+
+          if (matchesImportFilter) {
+            const candidate = resolveExportedSymbol(imp.resolvedPath, exportedName);
+            if (candidate) {
+              targetSym = candidate;
+              break;
+            }
+          } else if (ref.receiverName && imp.importedNames && imp.importedNames.length > 0) {
+            for (const importedSym of imp.importedNames) {
+              const clsName = imp.importAliases?.[importedSym] ?? importedSym;
+              const methodSym = resolveExportedSymbol(imp.resolvedPath, `${clsName}.${ref.targetName}`);
+              if (methodSym) {
+                targetSym = methodSym;
+                break;
+              }
+            }
+            if (targetSym) break;
+          }
+        }
+      }
+
+      if (!targetSym || targetSym.id === sourceSym.id) continue;
+      const edgeId = `edge:${ref.relationType.toLowerCase()}:${sourceSym.id}:${targetSym.id}`;
+      if (seenSymbolEdges.has(edgeId)) continue;
+      seenSymbolEdges.add(edgeId);
+
+      edges.push({
+        id: edgeId,
+        revisionId: 'HEAD',
+        sourceId: sourceSym.id,
+        targetId: targetSym.id,
+        relationType: ref.relationType,
+        resolutionMethod: 'ast_syntax',
+        confidence: 'observed',
+        sourceSpan: {
+          startLine: ref.line,
+          startColumn: 0,
+          endLine: ref.line,
+          endColumn: 0,
+        },
+        rationale: `${ref.sourceSymbol} ${ref.relationType.toLowerCase()} ${ref.targetName} at line ${ref.line}`,
+      });
+    }
+  }
+  return edges;
+}

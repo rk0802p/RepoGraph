@@ -403,6 +403,26 @@ export function App() {
         loading={loading}
       />
 
+      {health?.serverless && (
+        <div
+          role="status"
+          style={{
+            padding: "6px 14px",
+            fontSize: "12px",
+            background: "rgba(245, 158, 11, 0.12)",
+            borderBottom: "1px solid rgba(245, 158, 11, 0.35)",
+            color: "inherit",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span>
+            Serverless Demo Mode: ephemeral cache, 2,000-file analysis cap, and public GitHub repositories only.
+          </span>
+        </div>
+      )}
+
       {/* 3-Panel Main Workspace */}
       <div className="atlas-main-workspace">
         {/* Left Rail: Repository Explorer */}

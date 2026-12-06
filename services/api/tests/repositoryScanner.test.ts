@@ -46,3 +46,22 @@ test("discovers supported source files and ignores generated directories", async
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("analyzes source files inside an audit/ directory when not gitignored", async () => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), "repograph-audit-dir-test-")
+  );
+
+  try {
+    await mkdir(path.join(root, "audit"), { recursive: true });
+    await writeFile(path.join(root, "audit", "check.ts"), "export const ok = true;");
+
+    const files = await scanRepository(root);
+    assert.deepEqual(
+      files.map((file) => file.path),
+      ["audit/check.ts"]
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
