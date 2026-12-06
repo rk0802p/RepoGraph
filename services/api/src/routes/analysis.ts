@@ -61,7 +61,11 @@ analysisRouter.post('/:id/ask', analysisLimiter, async (req: Request, res: Respo
       return;
     }
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
 
     // Filter stopwords to extract meaningful search keywords and word stems
     const stopWords = new Set(['what', 'where', 'how', 'when', 'is', 'the', 'a', 'an', 'in', 'to', 'for', 'of', 'and', 'or', 'does', 'do', 'can', 'before', 'after']);
@@ -147,7 +151,11 @@ analysisRouter.post('/:id/impact-analysis', analysisLimiter, async (req: Request
       return;
     }
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const impactResult = analyzeMultiFileChangeImpact(analysis.graph, changedFiles);
 
     if (!impactResult.success) {
@@ -320,7 +328,11 @@ analysisRouter.get('/:id/diagnostics', async (req: Request, res: Response) => {
       return;
     }
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const diagnostics = analyzeGraphDiagnostics(analysis.graph);
 
     res.status(200).json({
@@ -346,7 +358,11 @@ analysisRouter.post('/:id/context', analysisLimiter, async (req: Request, res: R
       return;
     }
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
     const { filePath, query, tokenBudget } = (req.body ?? {}) as {
       filePath?: string;

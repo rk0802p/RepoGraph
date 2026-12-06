@@ -23,7 +23,11 @@ searchRouter.get('/:id/search', async (req: Request, res: Response) => {
     const query = ((req.query.q as string) || '').trim();
     const mode = (req.query.mode as SearchMode) || 'hybrid';
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     await ensureSearchIndex(resolved.rootDirectory, analysis.scanId, analysis.files);
 
     const { results, totalMatches } = searchIndex.search(analysis.scanId, query, 50);

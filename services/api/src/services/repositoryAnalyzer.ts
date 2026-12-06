@@ -45,6 +45,7 @@ export interface AnalyzeOptions {
 
 const READ_CONCURRENCY = 32;
 const SERVERLESS_MAX_FILES = 2000;
+const inFlightAnalyses = new Map<string, Promise<RepositoryAnalysis>>();
 
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -72,6 +73,40 @@ export async function analyzeRepository(
   repositoryName: string,
   options: AnalyzeOptions = {}
 ): Promise<RepositoryAnalysis> {
+  const fingerprint =
+    options.commitSha
+      ? { commitSha: options.commitSha, branch: options.branch ?? "main" }
+      : await getRepositoryFingerprint(rootDirectory);
+
+  const normalizedRoot =
+    process.platform === "win32"
+      ? path.resolve(rootDirectory).toLowerCase()
+      : path.resolve(rootDirectory);
+  const inflightKey = `${normalizedRoot}::${fingerprint.commitSha}::${options.repositoryId ?? ""}`;
+  const existingFlight = inFlightAnalyses.get(inflightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const flight = runAnalyzeRepository(
+    rootDirectory,
+    repositoryName,
+    options,
+    fingerprint
+  ).finally(() => {
+    inFlightAnalyses.delete(inflightKey);
+  });
+
+  inFlightAnalyses.set(inflightKey, flight);
+  return flight;
+}
+
+async function runAnalyzeRepository(
+  rootDirectory: string,
+  repositoryName: string,
+  options: AnalyzeOptions,
+  fingerprint: { commitSha: string; branch: string }
+): Promise<RepositoryAnalysis> {
   const scannedFiles = options.preScannedFiles ?? (await scanRepository(rootDirectory));
   const isServerless = Boolean(process.env.VERCEL);
   const truncated = isServerless && scannedFiles.length > SERVERLESS_MAX_FILES;
@@ -88,11 +123,6 @@ export async function analyzeRepository(
   const workspacePackages =
     options.workspacePackages ??
     (await discoverWorkspacePackages(rootDirectory));
-
-  const fingerprint =
-    options.commitSha
-      ? { commitSha: options.commitSha, branch: options.branch ?? "main" }
-      : await getRepositoryFingerprint(rootDirectory);
 
   const languages: Record<string, number> = {};
   let totalSymbols = 0;

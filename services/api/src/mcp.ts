@@ -123,7 +123,11 @@ export async function handleMcpMessage(
       };
     }
 
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
 
     if (toolName === 'repograph_search') {
       const query = String(args.query ?? '');

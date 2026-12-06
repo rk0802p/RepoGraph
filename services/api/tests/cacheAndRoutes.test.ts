@@ -345,4 +345,28 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('deduplicates concurrent analyzeRepository and getOrAnalyzeRepository calls (PERF-01)', async () => {
+    const os = await import('node:os');
+    const { analyzeRepository, getOrAnalyzeRepository } = await import('../src/services/repositoryAnalyzer.js');
+
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf01-'));
+    try {
+      for (let i = 0; i < 8; i += 1) {
+        await writeFile(path.join(tmpDir, `m${i}.ts`), `export const x${i} = ${i};\n`);
+      }
+
+      snapshotStore.clear();
+      const [directResults, cachedResults] = await Promise.all([
+        Promise.all(Array.from({ length: 4 }, () => analyzeRepository(tmpDir, 'perf01-repo', { commitSha: 'sha-1' }))),
+        Promise.all(Array.from({ length: 4 }, () => getOrAnalyzeRepository(tmpDir, 'perf01-repo', { commitSha: 'sha-1' }))),
+      ]);
+
+      const allIds = new Set([...directResults, ...cachedResults].map((r) => r.scanId));
+      assert.equal(allIds.size, 1);
+    } finally {
+      snapshotStore.clear();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

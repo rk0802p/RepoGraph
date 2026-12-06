@@ -25,7 +25,11 @@ graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
     const depth = Math.max(1, Math.min(5, Number(req.query.depth) || 2));
 
     // Analyze repository with real Tree-sitter parser (using fingerprint cache when available)
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const depGraph = analysis.graph;
 
     const allSymbols: IndexedSymbol[] = [];
