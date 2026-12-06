@@ -144,7 +144,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         '',
         'Usage:',
         '  repograph analyze [path] [--format json|markdown]',
-        '  repograph impact <file> [repoPath] [--format json|markdown|sarif]',
+        '  repograph impact <file...> [--repo path] [--format json|markdown|sarif]',
         '  repograph diagnostics [path] [--format json|markdown]',
         '  repograph mcp [repoPath]',
       ].join('\n'),
@@ -173,17 +173,42 @@ export async function runCli(argv: string[]): Promise<CliResult> {
   }
 
   if (command === 'impact') {
-    const changedFile = positional[0];
-    if (!changedFile) {
-      return { exitCode: 1, stdout: '', stderr: 'Usage: repograph impact <file> [repoPath]' };
+    const repoFlag = parseFlag(rest, '--repo');
+    let changedFiles: string[];
+    let target: string;
+
+    if (repoFlag) {
+      changedFiles = positional;
+      target = repoFlag;
+    } else if (
+      positional.length >= 2 &&
+      (positional[positional.length - 1] === '.' ||
+        !/\.[a-z0-9]+$/i.test(positional[positional.length - 1]))
+    ) {
+      target = positional[positional.length - 1];
+      changedFiles = positional.slice(0, -1);
+    } else {
+      target = '.';
+      changedFiles = positional;
     }
-    const target = positional[1] ?? '.';
+
+    if (changedFiles.length === 0) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'Usage: repograph impact <file...> [--repo path]',
+      };
+    }
     const resolved = await resolveRepository(target);
     if ('error' in resolved) {
       return { exitCode: 1, stdout: '', stderr: resolved.error };
     }
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
-    const impact = analyzeMultiFileChangeImpact(analysis.graph, [changedFile]);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
+    const impact = analyzeMultiFileChangeImpact(analysis.graph, changedFiles);
     if (!impact.success) {
       return { exitCode: 1, stdout: '', stderr: impact.error };
     }

@@ -191,3 +191,19 @@ test("REL-02: MCP returns -32602 for unknown tool and handles null JSON lines wi
   assert.equal(nullResp.id, null);
   assert.equal(nullResp.error.code, -32600);
 });
+
+test("CI-01: CLI impact accepts multiple files via --repo and positional args", async () => {
+  const { runCli } = await import("../src/cli.js");
+  const res = await runCli([
+    "impact",
+    "services/api/src/routes/health.ts",
+    "services/api/src/routes/search.ts",
+    "--repo",
+    ".",
+    "--format",
+    "json",
+  ]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  const parsed = JSON.parse(res.stdout) as { changedFile: string; totalImpactedFiles: number };
+  assert.ok(parsed.totalImpactedFiles >= 1);
+});
