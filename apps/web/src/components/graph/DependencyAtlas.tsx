@@ -78,10 +78,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   const [zoomLevel, setZoomLevel] = useState(75);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
+  const [pendingExpandAllCount, setPendingExpandAllCount] = useState<number | null>(null);
 
   // Reset folder expansion when the underlying repository graph changes
   useEffect(() => {
     setExpandedFolders(new Set());
+    setPendingExpandAllCount(null);
   }, [graphData]);
 
   // Sync external activeLayout if provided
@@ -635,6 +637,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                   className="action-pill-btn"
                   onClick={() => {
                     if (!graphData) return;
+                    const projectedVisible = graphData.nodes.length + folderCount;
+                    if (projectedVisible > 500) {
+                      setPendingExpandAllCount(projectedVisible);
+                      return;
+                    }
                     const allKeys = Array.from(groupNodesByAdaptiveFolders(graphData.nodes).keys());
                     setExpandedFolders(new Set(allKeys));
                   }}
@@ -680,6 +687,53 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
       {/* Main Canvas Area */}
       <div className="atlas-canvas-container">
+        {pendingExpandAllCount !== null && graphData && (
+          <div
+            role="alert"
+            style={{
+              position: "absolute",
+              top: 12,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 40,
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              padding: "8px 14px",
+              borderRadius: 6,
+              background: theme === "dark" ? "#1E1E1C" : "#FFFFFF",
+              border: `1px solid ${theme === "dark" ? "#4A4944" : "#D4D2CE"}`,
+              boxShadow: "0 4px 16px rgba(0,0,0,0.14)",
+              fontSize: 12,
+              color: theme === "dark" ? "#F7F6F5" : "#191919",
+            }}
+          >
+            <span>
+              Expanding all folders will render{" "}
+              <strong>{pendingExpandAllCount.toLocaleString()}</strong> nodes (~
+              {Math.max(2, Math.round(0.009 * pendingExpandAllCount))}s estimated layout).
+            </span>
+            <button
+              type="button"
+              className="action-pill-btn"
+              onClick={() => setPendingExpandAllCount(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="action-pill-btn"
+              style={{ fontWeight: 600 }}
+              onClick={() => {
+                setPendingExpandAllCount(null);
+                const allKeys = Array.from(groupNodesByAdaptiveFolders(graphData.nodes).keys());
+                setExpandedFolders(new Set(allKeys));
+              }}
+            >
+              Continue
+            </button>
+          </div>
+        )}
         <div className="cytoscape-element" ref={containerRef} />
 
         {/* Empty State */}

@@ -1,13 +1,13 @@
 import cytoscape from "cytoscape";
 import dagre from "cytoscape-dagre";
-import { getLayoutConfig, type GraphLayoutName } from "./graphLayouts";
+import { getLayoutConfig, type ClusterLayoutName } from "./graphLayouts";
 
 cytoscape.use(dagre);
 
 export interface LayoutWorkerRequest {
   requestId: number;
   elements: cytoscape.ElementDefinition[];
-  layoutName: GraphLayoutName;
+  layoutName: ClusterLayoutName;
 }
 
 export interface LayoutWorkerResponse {

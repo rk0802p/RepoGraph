@@ -1,11 +1,12 @@
 import type { Core, LayoutOptions } from "cytoscape";
 
 export type GraphLayoutName = "dagre" | "concentric" | "cose";
+export type ClusterLayoutName = GraphLayoutName | "grid";
 
 /**
  * Returns Cytoscape layout options for the requested algorithm.
  */
-export function getLayoutConfig(name: GraphLayoutName): LayoutOptions {
+export function getLayoutConfig(name: ClusterLayoutName): LayoutOptions {
   switch (name) {
     case "dagre":
       return {
@@ -47,6 +48,16 @@ export function getLayoutConfig(name: GraphLayoutName): LayoutOptions {
         nodeRepulsion: () => 400000,
         edgeElasticity: () => 100,
         nestingFactor: 5,
+        animate: true,
+        animationDuration: 300,
+      };
+
+    case "grid":
+      return {
+        name: "grid" as const,
+        padding: 40,
+        avoidOverlap: true,
+        condense: true,
         animate: true,
         animationDuration: 300,
       };
@@ -289,7 +300,7 @@ export function runClusterLayoutOffMainThread(
   cy: Core,
   clusterElements: cytoscape.ElementDefinition[],
   centerPos: { x: number; y: number },
-  layoutName: GraphLayoutName,
+  layoutName: ClusterLayoutName,
   options: {
     onProgress?: (running: boolean) => void;
   } = {}
@@ -469,14 +480,21 @@ export function applyIncrementalFolderChange(
       });
     };
 
+    // Clusters over 150 file nodes that cannot be split by path use grid layout instead of dagre.
+    const fileNodesInCluster = addedNodes.filter(
+      (n) => !(n.data && "isFolderExpanded" in n.data && n.data.isFolderExpanded)
+    ).length;
+    const effectiveClusterLayout: ClusterLayoutName =
+      fileNodesInCluster > 150 ? "grid" : layoutName;
+
     // When a Web Worker is available, post the cluster layout job BEFORE cy.batch
-    // so worker dagre calculation overlaps with main-thread Cytoscape element insertion.
+    // so worker calculation overlaps with main-thread Cytoscape element insertion.
     if (typeof Worker !== "undefined") {
       const cancel = runClusterLayoutOffMainThread(
         cy,
         [...addedNodes, ...clusterEdges],
         centerPos,
-        layoutName,
+        effectiveClusterLayout,
         { onProgress: options.onProgress }
       );
       applyBatch();
@@ -488,7 +506,7 @@ export function applyIncrementalFolderChange(
       cy,
       [...addedNodes, ...clusterEdges],
       centerPos,
-      layoutName,
+      effectiveClusterLayout,
       { onProgress: options.onProgress }
     );
   }

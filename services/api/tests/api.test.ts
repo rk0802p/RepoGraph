@@ -115,7 +115,8 @@ describe('RepoGraph API Test Suite', () => {
   });
 
   it('POST /api/repositories/:id/ask should return evidence-grounded answer with real citations', async () => {
-    const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/ask`, {
+    const fixtureRepo = encodeURIComponent('services/api/tests/fixtures/ask-sample');
+    const res = await fetch(`${baseUrl}/api/repositories/${fixtureRepo}/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question: 'Where is the repository scanned and files discovered?' }),
