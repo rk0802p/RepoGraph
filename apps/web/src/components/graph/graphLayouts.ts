@@ -434,29 +434,19 @@ export function applyIncrementalFolderChange(
     const toAddNodes: cytoscape.ElementDefinition[] = [];
     const toAddEdges: cytoscape.ElementDefinition[] = [];
 
-    cy.batch(() => {
-      if (clusterNode.length > 0) {
-        clusterNode.remove();
+    for (const el of desiredElements) {
+      const id = el.data?.id;
+      if (!id) continue;
+      if (id !== `folder:${targetFolder}` && cy.getElementById(id).length > 0) continue;
+      const isNode = !("source" in el.data);
+      if (isNode) {
+        addedNodeIds.add(id);
+        addedNodes.push(el);
+        toAddNodes.push({ ...el, position: { ...centerPos } });
+      } else {
+        toAddEdges.push(el);
       }
-      cy.elements()
-        .filter((el) => !desiredIds.has(el.id()))
-        .remove();
-
-      for (const el of desiredElements) {
-        const id = el.data?.id;
-        if (!id || cy.getElementById(id).length > 0) continue;
-        const isNode = !("source" in el.data);
-        if (isNode) {
-          addedNodeIds.add(id);
-          addedNodes.push(el);
-          toAddNodes.push({ ...el, position: { ...centerPos } });
-        } else {
-          toAddEdges.push(el);
-        }
-      }
-      if (toAddNodes.length > 0) cy.add(toAddNodes);
-      if (toAddEdges.length > 0) cy.add(toAddEdges);
-    });
+    }
 
     const clusterEdges = desiredElements.filter((el) => {
       if (!("source" in el.data)) return false;
@@ -466,6 +456,34 @@ export function applyIncrementalFolderChange(
       );
     });
 
+    const applyBatch = () => {
+      cy.batch(() => {
+        if (clusterNode.length > 0) {
+          clusterNode.remove();
+        }
+        cy.elements()
+          .filter((el) => !desiredIds.has(el.id()))
+          .remove();
+        if (toAddNodes.length > 0) cy.add(toAddNodes);
+        if (toAddEdges.length > 0) cy.add(toAddEdges);
+      });
+    };
+
+    // When a Web Worker is available, post the cluster layout job BEFORE cy.batch
+    // so worker dagre calculation overlaps with main-thread Cytoscape element insertion.
+    if (typeof Worker !== "undefined") {
+      const cancel = runClusterLayoutOffMainThread(
+        cy,
+        [...addedNodes, ...clusterEdges],
+        centerPos,
+        layoutName,
+        { onProgress: options.onProgress }
+      );
+      applyBatch();
+      return cancel;
+    }
+
+    applyBatch();
     return runClusterLayoutOffMainThread(
       cy,
       [...addedNodes, ...clusterEdges],
