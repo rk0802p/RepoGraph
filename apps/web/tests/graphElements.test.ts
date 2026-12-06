@@ -120,12 +120,54 @@ describe('PERF-04: buildCytoscapeElements', () => {
     const expanded = buildCytoscapeElements(
       { nodes, edges },
       files,
-      { expandedFolders: new Set(['pkg_0/sub']) }
+      { expandedFolders: new Set(['pkg_0']) }
     );
     assert.equal(expanded.isGrouped, true);
     // 4 collapsed folders + 110 expanded files in pkg_0/sub
     assert.equal(expanded.visibleNodeCount, 4 + count / 5);
     assert.ok(expanded.elements.some((el) => el.classes === 'folder-expanded'));
+  });
+
+  it('adaptively splits clusters exceeding maxClusterSize by deeper directory segments', () => {
+    const nodes = [
+      // 200 files under big/a and big/b -> should split big into big/a (100) and big/b (100)
+      ...Array.from({ length: 100 }, (_, i) => ({
+        id: `a-${i}`,
+        path: `big/a/f_${i}.ts`,
+        language: 'TypeScript',
+        extension: '.ts',
+      })),
+      ...Array.from({ length: 100 }, (_, i) => ({
+        id: `b-${i}`,
+        path: `big/b/f_${i}.ts`,
+        language: 'TypeScript',
+        extension: '.ts',
+      })),
+      // 350 files under small -> stays a single cluster 'small' if threshold > 500, or splits if deeper
+      ...Array.from({ length: 350 }, (_, i) => ({
+        id: `s-${i}`,
+        path: `small/sub_${i % 4}/f_${i}.ts`,
+        language: 'TypeScript',
+        extension: '.ts',
+      })),
+    ];
+    const files: AnalyzedFile[] = nodes.map((n) => ({
+      path: n.path,
+      language: 'TypeScript',
+      extension: '.ts',
+      lines: 5,
+      sizeBytes: 50,
+      imports: [],
+      symbols: [],
+    }));
+
+    const built = buildCytoscapeElements({ nodes, edges: [] }, files, { maxClusterSize: 150 });
+    assert.equal(built.isGrouped, true);
+    const clusterSizes = built.elements
+      .filter((e) => e.classes === 'folder-cluster')
+      .map((e) => Number((e.data as Record<string, unknown>).fileCount));
+    assert.ok(clusterSizes.every((sz) => sz <= 150), `Expected all clusters <= 150, got ${clusterSizes}`);
+    assert.equal(built.folderCount, 6);
   });
 
   it('falls back to concentric layout when dagre overflows recursion on a 2k-node chain', () => {

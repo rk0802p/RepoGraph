@@ -14,7 +14,7 @@ import {
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
-import { buildCytoscapeElements } from "../../utils/graphElements";
+import { buildCytoscapeElements, groupNodesByAdaptiveFolders } from "../../utils/graphElements";
 import {
   animateFitWithSafeZoom,
   runLayoutOffMainThread,
@@ -128,6 +128,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     cyRef.current = cy;
+    (container as unknown as { __cy?: Core }).__cy = cy;
     if (import.meta.env.DEV && typeof window !== "undefined") {
       (window as unknown as Record<string, unknown>).__cy = cy;
     }
@@ -554,18 +555,32 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
             </button>
 
             {isGrouped && (
-              <button
-                type="button"
-                className="action-pill-btn"
-                onClick={() => setExpandedFolders(new Set())}
-                title={`Grouped into ${folderCount} folders (click any folder node to expand)`}
-              >
-                <span>
-                  {expandedFolders.size > 0
-                    ? `Collapse folders (${expandedFolders.size} open)`
-                    : `${folderCount} folders`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  onClick={() => setExpandedFolders(new Set())}
+                  title={`Grouped into ${folderCount} folders (click any folder node to expand)`}
+                >
+                  <span>
+                    {expandedFolders.size > 0
+                      ? `Collapse folders (${expandedFolders.size} open)`
+                      : `${folderCount} folders`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="action-pill-btn"
+                  onClick={() => {
+                    if (!graphData) return;
+                    const allKeys = Array.from(groupNodesByAdaptiveFolders(graphData.nodes).keys());
+                    setExpandedFolders(new Set(allKeys));
+                  }}
+                  title="Expand all folder clusters"
+                >
+                  <span>Expand all</span>
+                </button>
+              </>
             )}
 
             <button

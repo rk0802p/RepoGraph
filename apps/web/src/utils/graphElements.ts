@@ -2,6 +2,8 @@ import type cytoscape from "cytoscape";
 import type { AnalyzedFile, DependencyGraph } from "@repograph/shared-types";
 
 export const FOLDER_GROUPING_THRESHOLD = 500;
+export const DEFAULT_MAX_CLUSTER_SIZE = 150;
+export const DEFAULT_MAX_CLUSTER_DEPTH = 6;
 
 export interface BuiltGraphElements {
   elements: cytoscape.ElementDefinition[];
@@ -15,23 +17,71 @@ export interface BuiltGraphElements {
 export interface BuildGraphElementsOptions {
   expandedFolders?: Set<string>;
   groupingThreshold?: number;
+  maxClusterSize?: number;
+  maxClusterDepth?: number;
 }
 
 function getFileBaseName(filePath: string): string {
   return filePath.split("/").pop() ?? filePath;
 }
 
-/**
- * Derives a compact folder group key (up to 2 directory segments) for a repo path.
- */
-export function getFolderGroupKey(filePath: string): string {
+function getDirParts(filePath: string): string[] {
   const normalized = filePath.replace(/\\/g, "/");
   const lastSlash = normalized.lastIndexOf("/");
-  if (lastSlash <= 0) return "(root)";
-  const dir = normalized.slice(0, lastSlash);
-  const parts = dir.split("/").filter(Boolean);
-  if (parts.length === 0) return "(root)";
-  return parts.slice(0, 2).join("/");
+  if (lastSlash <= 0) return [];
+  return normalized.slice(0, lastSlash).split("/").filter(Boolean);
+}
+
+/**
+ * Adaptively groups nodes by directory, recursively splitting any cluster
+ * larger than `maxClusterSize` (default 150) up to `maxClusterDepth` (default 6).
+ */
+export function groupNodesByAdaptiveFolders<T extends { path: string }>(
+  nodes: T[],
+  maxClusterSize: number = DEFAULT_MAX_CLUSTER_SIZE,
+  maxDepth: number = DEFAULT_MAX_CLUSTER_DEPTH
+): Map<string, T[]> {
+  const result = new Map<string, T[]>();
+
+  function splitBucket(bucket: T[], depth: number, fallbackKey: string): void {
+    if (bucket.length <= maxClusterSize || depth > maxDepth) {
+      const existing = result.get(fallbackKey);
+      if (existing) existing.push(...bucket);
+      else result.set(fallbackKey, [...bucket]);
+      return;
+    }
+
+    const subBuckets = new Map<string, T[]>();
+    for (const item of bucket) {
+      const dirParts = getDirParts(item.path);
+      const subKey =
+        dirParts.length === 0
+          ? "(root)"
+          : dirParts.slice(0, Math.min(depth, dirParts.length)).join("/");
+      let arr = subBuckets.get(subKey);
+      if (!arr) {
+        arr = [];
+        subBuckets.set(subKey, arr);
+      }
+      arr.push(item);
+    }
+
+    for (const [subKey, items] of subBuckets.entries()) {
+      if (items.length > maxClusterSize && depth < maxDepth) {
+        const hasDeeper = items.some((it) => getDirParts(it.path).length > depth);
+        if (hasDeeper) {
+          splitBucket(items, depth + 1, subKey);
+          continue;
+        }
+      }
+      const existing = result.get(subKey);
+      if (existing) existing.push(...items);
+      else result.set(subKey, items);
+    }
+  }
+
+  splitBucket(nodes, 1, "(root)");
+  return result;
 }
 
 /**
@@ -141,18 +191,17 @@ export function buildCytoscapeElements(
     };
   }
 
-  // Grouped mode (> 500 nodes): collapse folders by default, expand only those in expandedFolders
-  const folderNodes = new Map<string, typeof graphData.nodes>();
+  // Grouped mode (> 500 nodes): adaptive folder clustering, collapsed by default
+  const folderNodes = groupNodesByAdaptiveFolders(
+    graphData.nodes,
+    options.maxClusterSize ?? DEFAULT_MAX_CLUSTER_SIZE,
+    options.maxClusterDepth ?? DEFAULT_MAX_CLUSTER_DEPTH
+  );
   const nodeIdToFolder = new Map<string, string>();
-  for (const node of graphData.nodes) {
-    const folderKey = getFolderGroupKey(node.path);
-    nodeIdToFolder.set(node.id, folderKey);
-    let bucket = folderNodes.get(folderKey);
-    if (!bucket) {
-      bucket = [];
-      folderNodes.set(folderKey, bucket);
+  for (const [folderKey, members] of folderNodes.entries()) {
+    for (const node of members) {
+      nodeIdToFolder.set(node.id, folderKey);
     }
-    bucket.push(node);
   }
 
   const elements: cytoscape.ElementDefinition[] = [];
