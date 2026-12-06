@@ -72,7 +72,14 @@ async function request<T>(
     throw new Error(message);
   }
 
-  return response.json() as Promise<T>;
+  const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+  if (canPerf && endpoint.includes("analyze")) performance.mark("repograph:json-parse:start");
+  const data = (await response.json()) as T;
+  if (canPerf && endpoint.includes("analyze")) {
+    performance.mark("repograph:json-parse:end");
+    performance.measure("repograph:json-parse", "repograph:json-parse:start", "repograph:json-parse:end");
+  }
+  return data;
 }
 
 export function checkApiHealth(): Promise<ApiHealth> {

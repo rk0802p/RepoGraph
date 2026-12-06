@@ -203,6 +203,8 @@ export function runLayoutOffMainThread(
       if (cancelled || cy.destroyed()) return;
 
       const positions = event.data.positions;
+      const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+      if (canPerf) performance.mark("repograph:layout-apply:start");
       cy.layout({
         name: "preset",
         positions: (node: cytoscape.NodeSingular) => positions[node.id()] ?? { x: 0, y: 0 },
@@ -211,6 +213,14 @@ export function runLayoutOffMainThread(
       } as unknown as LayoutOptions).run();
 
       fitWithSafeZoom(cy, padding, minReadableZoom);
+      if (canPerf) {
+        performance.mark("repograph:layout-apply:end");
+        performance.measure(
+          "repograph:layout-apply",
+          "repograph:layout-apply:start",
+          "repograph:layout-apply:end"
+        );
+      }
       options.onProgress?.(false);
     };
 
@@ -234,6 +244,144 @@ export function runLayoutOffMainThread(
     };
   } catch {
     runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
+}
+
+function applyClusterPositions(
+  cy: Core,
+  positions: Record<string, { x: number; y: number }>,
+  centerPos: { x: number; y: number }
+) {
+  const entries = Object.entries(positions);
+  if (entries.length === 0) return;
+  let sumX = 0;
+  let sumY = 0;
+  let count = 0;
+  for (const [id, pos] of entries) {
+    const node = cy.getElementById(id);
+    if (node.length > 0 && !node.isParent()) {
+      sumX += pos.x;
+      sumY += pos.y;
+      count++;
+    }
+  }
+  const dx = count > 0 ? centerPos.x - sumX / count : 0;
+  const dy = count > 0 ? centerPos.y - sumY / count : 0;
+  cy.batch(() => {
+    for (const [id, pos] of entries) {
+      const node = cy.getElementById(id);
+      if (node.length > 0 && !node.isParent()) {
+        node.position({ x: pos.x + dx, y: pos.y + dy });
+      }
+    }
+  });
+}
+
+/**
+ * Lays out only a newly expanded folder cluster around its former cluster position
+ * without disturbing or re-laying-out the rest of the graph.
+ */
+export function runClusterLayoutOffMainThread(
+  cy: Core,
+  clusterElements: cytoscape.ElementDefinition[],
+  centerPos: { x: number; y: number },
+  layoutName: GraphLayoutName,
+  options: {
+    onProgress?: (running: boolean) => void;
+  } = {}
+): () => void {
+  let cancelled = false;
+  if (cy.destroyed() || clusterElements.length === 0) {
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  const runSyncCluster = () => {
+    const ids = new Set(
+      clusterElements
+        .map((el) => el.data?.id)
+        .filter((id): id is string => typeof id === "string")
+    );
+    const collection = cy.elements().filter((el) => ids.has(el.id()));
+    const positions: Record<string, { x: number; y: number }> = {};
+    try {
+      const cfg = {
+        ...getLayoutConfig(layoutName),
+        animate: false,
+        fit: false,
+      } as unknown as LayoutOptions;
+      collection.layout(cfg).run();
+    } catch {
+      collection
+        .layout({
+          ...getLayoutConfig("concentric"),
+          animate: false,
+          fit: false,
+        } as unknown as LayoutOptions)
+        .run();
+    }
+    collection.nodes().forEach((n) => {
+      if (!n.isParent()) positions[n.id()] = { ...n.position() };
+    });
+    applyClusterPositions(cy, positions, centerPos);
+  };
+
+  if (typeof Worker === "undefined") {
+    options.onProgress?.(true);
+    runSyncCluster();
+    options.onProgress?.(false);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  options.onProgress?.(true);
+  const requestId = nextWorkerReqId++;
+
+  try {
+    if (!sharedLayoutWorker) {
+      sharedLayoutWorker = new Worker(new URL("./layoutWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    }
+    const worker = sharedLayoutWorker;
+    const handleMessage = (
+      event: MessageEvent<{
+        requestId: number;
+        positions: Record<string, { x: number; y: number }>;
+      }>
+    ) => {
+      if (event.data.requestId !== requestId) return;
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      if (cancelled || cy.destroyed()) return;
+      applyClusterPositions(cy, event.data.positions, centerPos);
+      options.onProgress?.(false);
+    };
+    const handleError = () => {
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      if (cancelled || cy.destroyed()) return;
+      runSyncCluster();
+      options.onProgress?.(false);
+    };
+    worker.addEventListener("message", handleMessage);
+    worker.addEventListener("error", handleError);
+    worker.postMessage({ requestId, elements: clusterElements, layoutName });
+    return () => {
+      cancelled = true;
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+      options.onProgress?.(false);
+    };
+  } catch {
+    runSyncCluster();
     options.onProgress?.(false);
     return () => {
       cancelled = true;

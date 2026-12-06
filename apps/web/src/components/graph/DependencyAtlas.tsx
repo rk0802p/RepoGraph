@@ -14,9 +14,14 @@ import {
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
-import { buildCytoscapeElements, groupNodesByAdaptiveFolders } from "../../utils/graphElements";
+import {
+  buildCytoscapeElements,
+  FOLDER_GROUPING_THRESHOLD,
+  groupNodesByAdaptiveFolders,
+} from "../../utils/graphElements";
 import {
   animateFitWithSafeZoom,
+  runClusterLayoutOffMainThread,
   runLayoutOffMainThread,
   runLayoutWithSafeFit,
   type GraphLayoutName,
@@ -100,32 +105,61 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     fileByPath,
     isGrouped,
     folderCount,
-  } = useMemo(
-    () => buildCytoscapeElements(graphData, files, { expandedFolders }),
-    [graphData, files, expandedFolders]
-  );
+  } = useMemo(() => {
+    const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+    if (canPerf) performance.mark("repograph:build-elements:start");
+    const built = buildCytoscapeElements(graphData, files, { expandedFolders });
+    if (canPerf) {
+      performance.mark("repograph:build-elements:end");
+      performance.measure(
+        "repograph:build-elements",
+        "repograph:build-elements:start",
+        "repograph:build-elements:end"
+      );
+    }
+    return built;
+  }, [graphData, files, expandedFolders]);
   const elementsRef = useRef(elements);
   elementsRef.current = elements;
   const fileByPathRef = useRef(fileByPath);
   fileByPathRef.current = fileByPath;
 
-  // Initialize Cytoscape only when the structural elementsSignature changes
+  const isLargeGraph = (graphData?.nodes.length ?? 0) > FOLDER_GROUPING_THRESHOLD;
+  const prevExpandedRef = useRef<Set<string>>(new Set());
+  const activeGraphRef = useRef<DependencyGraph | null>(null);
+
+  // Initialize Cytoscape only when the underlying graphData/files change
   useEffect(() => {
     const container = containerRef.current;
-    const currentElements = elementsRef.current;
-    if (!container || !elementsSignature || currentElements.length === 0) return;
+    const currentElements =
+      expandedFolders.size > 0
+        ? buildCytoscapeElements(graphData, files, { expandedFolders: new Set() }).elements
+        : elementsRef.current;
+    if (!container || !graphData || currentElements.length === 0) return;
 
+    activeGraphRef.current = graphData;
+    prevExpandedRef.current = new Set();
     cyRef.current?.destroy();
 
+    const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
+    if (canPerf) performance.mark("repograph:cy-init:start");
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const cy = cytoscape({
       container,
       elements: currentElements,
-      style: getGraphStyles(theme),
+      style: getGraphStyles(theme, { largeGraph: isLargeGraph }),
       minZoom: 0.15,
       maxZoom: 3.5,
       wheelSensitivity: 0.25,
       selectionType: "single",
+      hideEdgesOnViewport: isLargeGraph,
+      textureOnViewport: isLargeGraph,
+      pixelRatio: isLargeGraph ? 1 : Math.min(dpr, 2),
     });
+    if (canPerf) {
+      performance.mark("repograph:cy-init:end");
+      performance.measure("repograph:cy-init", "repograph:cy-init:start", "repograph:cy-init:end");
+    }
 
     cyRef.current = cy;
     (container as unknown as { __cy?: Core }).__cy = cy;
@@ -202,7 +236,152 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       }
     };
-  }, [elementsSignature]);
+  }, [graphData, files]);
+
+  // Incrementally apply folder expand/collapse without cy.destroy() or full re-layout
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed() || activeGraphRef.current !== graphData) return;
+
+    const prev = prevExpandedRef.current;
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const k of expandedFolders) {
+      if (!prev.has(k)) added.push(k);
+    }
+    for (const k of prev) {
+      if (!expandedFolders.has(k)) removed.push(k);
+    }
+    if (added.length === 0 && removed.length === 0) return;
+    prevExpandedRef.current = new Set(expandedFolders);
+
+    const desiredElements = elementsRef.current;
+    const desiredIds = new Set<string>();
+    for (const el of desiredElements) {
+      if (el.data?.id) desiredIds.add(el.data.id);
+    }
+
+    // Single-cluster expand: preserve rest of graph and lay out only this cluster
+    if (added.length === 1 && removed.length === 0) {
+      const targetFolder = added[0];
+      const clusterNode = cy.getElementById(`folder:${targetFolder}`);
+      const centerPos =
+        clusterNode.length > 0 ? { ...clusterNode.position() } : { x: 0, y: 0 };
+
+      const addedNodeIds = new Set<string>();
+      const addedNodes: cytoscape.ElementDefinition[] = [];
+      const toAddNodes: cytoscape.ElementDefinition[] = [];
+      const toAddEdges: cytoscape.ElementDefinition[] = [];
+
+      cy.batch(() => {
+        if (clusterNode.length > 0) {
+          clusterNode.remove();
+        }
+        cy.elements()
+          .filter((el) => !desiredIds.has(el.id()))
+          .remove();
+
+        for (const el of desiredElements) {
+          const id = el.data?.id;
+          if (!id || cy.getElementById(id).length > 0) continue;
+          const isNode = !("source" in el.data);
+          if (isNode) {
+            addedNodeIds.add(id);
+            addedNodes.push(el);
+            toAddNodes.push({ ...el, position: { ...centerPos } });
+          } else {
+            toAddEdges.push(el);
+          }
+        }
+        if (toAddNodes.length > 0) cy.add(toAddNodes);
+        if (toAddEdges.length > 0) cy.add(toAddEdges);
+      });
+
+      const clusterEdges = desiredElements.filter((el) => {
+        if (!("source" in el.data)) return false;
+        return (
+          addedNodeIds.has(String(el.data.source)) &&
+          addedNodeIds.has(String(el.data.target))
+        );
+      });
+
+      return runClusterLayoutOffMainThread(
+        cy,
+        [...addedNodes, ...clusterEdges],
+        centerPos,
+        layoutNameRef.current || initialLayoutRef.current,
+        { onProgress: setIsLayoutRunning }
+      );
+    }
+
+    // Single-cluster collapse: swap expanded group back to collapsed node at same center
+    if (added.length === 0 && removed.length === 1) {
+      const targetFolder = removed[0];
+      const expandedParent = cy.getElementById(`folder:${targetFolder}`);
+      const centerPos =
+        expandedParent.length > 0 ? { ...expandedParent.position() } : { x: 0, y: 0 };
+
+      cy.batch(() => {
+        if (expandedParent.length > 0) {
+          expandedParent.remove();
+        }
+        cy.elements()
+          .filter((el) => !desiredIds.has(el.id()))
+          .remove();
+
+        const toAddNodes: cytoscape.ElementDefinition[] = [];
+        const toAddEdges: cytoscape.ElementDefinition[] = [];
+        for (const el of desiredElements) {
+          const id = el.data?.id;
+          if (!id || cy.getElementById(id).length > 0) continue;
+          const isNode = !("source" in el.data);
+          if (isNode) {
+            toAddNodes.push({ ...el, position: { ...centerPos } });
+          } else {
+            toAddEdges.push(el);
+          }
+        }
+        if (toAddNodes.length > 0) cy.add(toAddNodes);
+        if (toAddEdges.length > 0) cy.add(toAddEdges);
+      });
+      return;
+    }
+
+    // Multi-folder toggle (e.g. Expand all / Collapse all): reuse cy instance via batch diff
+    cy.batch(() => {
+      for (const folderKey of [...added, ...removed]) {
+        const existingFolder = cy.getElementById(`folder:${folderKey}`);
+        if (existingFolder.length > 0) existingFolder.remove();
+      }
+      cy.elements()
+        .filter((el) => !desiredIds.has(el.id()))
+        .remove();
+      const toAddNodes: cytoscape.ElementDefinition[] = [];
+      const toAddEdges: cytoscape.ElementDefinition[] = [];
+      for (const el of desiredElements) {
+        const id = el.data?.id;
+        if (!id || cy.getElementById(id).length > 0) continue;
+        if (!("source" in el.data)) {
+          toAddNodes.push(el);
+        } else {
+          toAddEdges.push(el);
+        }
+      }
+      if (toAddNodes.length > 0) cy.add(toAddNodes);
+      if (toAddEdges.length > 0) cy.add(toAddEdges);
+    });
+
+    return runLayoutOffMainThread(
+      cy,
+      desiredElements,
+      layoutNameRef.current || initialLayoutRef.current,
+      {
+        padding: 40,
+        minReadableZoom: 0.75,
+        onProgress: setIsLayoutRunning,
+      }
+    );
+  }, [expandedFolders, elementsSignature]);
 
   // Run layout when layoutName changes without destroying Cytoscape instance
   const isFirstLayoutEffect = useRef(true);
@@ -224,8 +403,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy || cy.destroyed()) return;
-    cy.style(getGraphStyles(theme)).update();
-  }, [theme]);
+    cy.style(getGraphStyles(theme, { largeGraph: isLargeGraph })).update();
+  }, [theme, isLargeGraph]);
 
   // Apply viewMode ("map" | "symbols" | "imports") styling
   useEffect(() => {

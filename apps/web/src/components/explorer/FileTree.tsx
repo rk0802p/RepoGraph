@@ -58,6 +58,18 @@ function getLanguageBadge(ext: string): { label: string; badgeClass: string } {
   }
 }
 
+function collectDefaultCollapsedFolders(files: AnalyzedFile[]): Set<string> {
+  if (files.length <= 200) return new Set();
+  const folders = new Set<string>();
+  for (const f of files) {
+    const parts = f.path.replace(/\\/g, "/").split("/");
+    for (let i = 1; i < parts.length; i++) {
+      folders.add(parts.slice(0, i).join("/"));
+    }
+  }
+  return folders;
+}
+
 export const FileTree: React.FC<FileTreeProps> = ({
   files,
   selectedFile,
@@ -69,10 +81,32 @@ export const FileTree: React.FC<FileTreeProps> = ({
   showTests,
   onClearSearch,
 }) => {
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() =>
+    collectDefaultCollapsedFolders(files)
+  );
   const preSearchCollapsedFolders = useRef<Set<string> | null>(null);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const treeContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setCollapsedFolders(collectDefaultCollapsedFolders(files));
+    preSearchCollapsedFolders.current = null;
+  }, [files]);
+
+  useEffect(() => {
+    if (!selectedFile) return;
+    const parts = selectedFile.path.replace(/\\/g, "/").split("/");
+    if (parts.length <= 1) return;
+    setCollapsedFolders((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (let i = 1; i < parts.length; i++) {
+        const ancestor = parts.slice(0, i).join("/");
+        if (next.delete(ancestor)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [selectedFile]);
 
   // 1. Filter files by language, test toggle, and search query (file path + AST symbols)
   const { filteredFiles, matchedSymbolsMap, autoExpandedFolders } = useMemo(() => {
