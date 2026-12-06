@@ -242,6 +242,21 @@ export async function getRepositoryFingerprint(
       // Fall back to stat-based fingerprinting in getOrAnalyzeRepository when git status fails/times out
       commitSha = 'HEAD';
     }
+  } else {
+    const cloneMetaPath = path.join(rootDirectory, '.repograph-meta.json');
+    if (existsSync(cloneMetaPath)) {
+      try {
+        const meta = JSON.parse(await readFile(cloneMetaPath, 'utf8')) as {
+          id?: string;
+          createdAt?: number;
+        };
+        if (typeof meta.id === 'string' && typeof meta.createdAt === 'number') {
+          commitSha = `clone-${meta.id}-${meta.createdAt}`;
+        }
+      } catch {
+        // Ignore invalid clone metadata and fall back to stat-based fingerprinting
+      }
+    }
   }
 
   return { commitSha, branch };

@@ -400,4 +400,52 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
     assert.match(stored.workingTreeFingerprint ?? '', /^stat-/);
     snapshotStore.clear();
   });
+
+  it('caches immutable clone fingerprint from .repograph-meta.json without scanning (PERF-05)', async () => {
+    const os = await import('node:os');
+    const { getRepositoryFingerprint } = await import('../src/services/workspaceResolver.js');
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf05-clone-'));
+    try {
+      await writeFile(
+        path.join(tmpDir, '.repograph-meta.json'),
+        JSON.stringify({ id: 'clone-123', createdAt: 1700000000000 })
+      );
+      const fp = await getRepositoryFingerprint(tmpDir);
+      assert.equal(fp.commitSha, 'clone-clone-123-1700000000000');
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidates warm local directory cache on file edit and new file addition (PERF-05)', async () => {
+    const os = await import('node:os');
+    const { getOrAnalyzeRepository, clearWarmDirCacheForTest } = await import(
+      '../src/services/repositoryAnalyzer.js'
+    );
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf05-local-'));
+    try {
+      await writeFile(path.join(tmpDir, 'a.ts'), 'export const a = 1;\n');
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+
+      const first = await getOrAnalyzeRepository(tmpDir, 'perf05-local');
+      const warm = await getOrAnalyzeRepository(tmpDir, 'perf05-local');
+      assert.equal(warm.scanId, first.scanId);
+
+      // Edit existing file (changes size/mtimeMs) -> must invalidate
+      await writeFile(path.join(tmpDir, 'a.ts'), 'export const aUpdated = 12345;\n');
+      const afterEdit = await getOrAnalyzeRepository(tmpDir, 'perf05-local');
+      assert.notEqual(afterEdit.scanId, first.scanId);
+
+      // Add new file (changes dir mtimeMs) -> must invalidate
+      await writeFile(path.join(tmpDir, 'b.ts'), 'export const b = 2;\n');
+      const afterAdd = await getOrAnalyzeRepository(tmpDir, 'perf05-local');
+      assert.notEqual(afterAdd.scanId, afterEdit.scanId);
+      assert.equal(afterAdd.totalFiles, 2);
+    } finally {
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

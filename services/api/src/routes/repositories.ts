@@ -294,7 +294,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
       return;
     }
 
-    const analysis = await analyzeRepository(
+    const analysis = await getOrAnalyzeRepository(
       resolved.rootDirectory,
       cloned.repoName,
       {

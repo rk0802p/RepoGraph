@@ -283,24 +283,93 @@ async function runAnalyzeRepository(
   };
 }
 
+interface WarmDirCacheEntry {
+  fingerprint: string;
+  dirs: Array<{ absPath: string; mtimeMs: number }>;
+  files: Array<{ absPath: string; size: number; mtimeMs: number }>;
+}
+
+const MAX_WARM_DIR_CACHE = 50;
+const localWarmDirCache = new Map<string, WarmDirCacheEntry>();
+
+export function clearWarmDirCacheForTest(): void {
+  localWarmDirCache.clear();
+}
+
+async function isWarmDirCacheValid(entry: WarmDirCacheEntry): Promise<boolean> {
+  const dirOk = await mapWithConcurrency(entry.dirs, READ_CONCURRENCY, async (dir) => {
+    try {
+      const st = await stat(dir.absPath);
+      return st.isDirectory() && Math.trunc(st.mtimeMs) === dir.mtimeMs;
+    } catch {
+      return false;
+    }
+  });
+  if (dirOk.some((ok) => !ok)) {
+    return false;
+  }
+
+  const fileOk = await mapWithConcurrency(entry.files, READ_CONCURRENCY, async (file) => {
+    try {
+      const st = await stat(file.absPath);
+      return st.size === file.size && Math.trunc(st.mtimeMs) === file.mtimeMs;
+    } catch {
+      return false;
+    }
+  });
+  return fileOk.every(Boolean);
+}
+
 async function computeStatFingerprint(
   rootDirectory: string,
   files: SourceFile[]
-): Promise<string> {
+): Promise<{ fingerprint: string; cacheEntry: WarmDirCacheEntry }> {
   const hash = crypto.createHash("sha256");
+  const fileEntries: Array<{ absPath: string; size: number; mtimeMs: number }> = [];
+  const resolvedRoot = path.resolve(rootDirectory);
+  const dirSet = new Set<string>([resolvedRoot]);
+
   const stats = await mapWithConcurrency(files, READ_CONCURRENCY, async (file) => {
+    const absPath = path.resolve(rootDirectory, file.path);
+    let currentDir = path.dirname(absPath);
+    while (currentDir.length >= resolvedRoot.length && !dirSet.has(currentDir)) {
+      dirSet.add(currentDir);
+      const parent = path.dirname(currentDir);
+      if (parent === currentDir) break;
+      currentDir = parent;
+    }
     try {
-      const st = await stat(path.resolve(rootDirectory, file.path));
-      return `${file.path}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+      const st = await stat(absPath);
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      fileEntries.push({ absPath, size: st.size, mtimeMs });
+      return `${file.path}:${st.size}:${mtimeMs}`;
     } catch {
       return `${file.path}:missing`;
     }
   });
+
+  const dirEntries = await mapWithConcurrency(Array.from(dirSet), READ_CONCURRENCY, async (dirPath) => {
+    try {
+      const st = await stat(dirPath);
+      return { absPath: dirPath, mtimeMs: Math.trunc(st.mtimeMs) };
+    } catch {
+      return { absPath: dirPath, mtimeMs: -1 };
+    }
+  });
+
   for (const entry of stats) {
     hash.update(entry);
     hash.update("\n");
   }
-  return `stat-${hash.digest("hex").slice(0, 12)}`;
+  const fingerprint = `stat-${hash.digest("hex").slice(0, 12)}`;
+  return {
+    fingerprint,
+    cacheEntry: {
+      fingerprint,
+      dirs: dirEntries,
+      files: fileEntries,
+    },
+  };
 }
 
 /**
@@ -321,8 +390,20 @@ export async function getOrAnalyzeRepository(
   let preScannedFiles = options.preScannedFiles;
 
   if (!effectiveFingerprint || effectiveFingerprint === "HEAD") {
-    preScannedFiles = preScannedFiles ?? (await scanRepository(rootDirectory));
-    effectiveFingerprint = await computeStatFingerprint(rootDirectory, preScannedFiles);
+    const resolvedRoot = path.resolve(rootDirectory);
+    const cachedDirEntry = !preScannedFiles ? localWarmDirCache.get(resolvedRoot) : undefined;
+    if (cachedDirEntry && (await isWarmDirCacheValid(cachedDirEntry))) {
+      effectiveFingerprint = cachedDirEntry.fingerprint;
+    } else {
+      preScannedFiles = preScannedFiles ?? (await scanRepository(rootDirectory));
+      const computed = await computeStatFingerprint(rootDirectory, preScannedFiles);
+      effectiveFingerprint = computed.fingerprint;
+      if (localWarmDirCache.size >= MAX_WARM_DIR_CACHE) {
+        const oldestKey = localWarmDirCache.keys().next().value;
+        if (oldestKey !== undefined) localWarmDirCache.delete(oldestKey);
+      }
+      localWarmDirCache.set(resolvedRoot, computed.cacheEntry);
+    }
   }
 
   const cached = snapshotStore.getByFingerprint(
