@@ -448,4 +448,111 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('invalidates warm local directory cache on root and nested .gitignore edits (PERF-05)', async () => {
+    const os = await import('node:os');
+    const { getOrAnalyzeRepository, clearWarmDirCacheForTest } = await import(
+      '../src/services/repositoryAnalyzer.js'
+    );
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf05-gitignore-'));
+    try {
+      await mkdir(path.join(tmpDir, 'nested'), { recursive: true });
+      await writeFile(path.join(tmpDir, '.gitignore'), '');
+      await writeFile(path.join(tmpDir, 'nested', '.gitignore'), '');
+      await writeFile(path.join(tmpDir, 'keep.ts'), 'export const keep = 1;\n');
+      await writeFile(path.join(tmpDir, 'ignoredByRoot.ts'), 'export const r = 2;\n');
+      await writeFile(path.join(tmpDir, 'nested', 'ignoredByNested.ts'), 'export const n = 3;\n');
+
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      const first = await getOrAnalyzeRepository(tmpDir, 'perf05-gitignore');
+      assert.equal(first.totalFiles, 3);
+
+      // Edit root .gitignore to ignore ignoredByRoot.ts
+      await writeFile(path.join(tmpDir, '.gitignore'), 'ignoredByRoot.ts\n');
+      const afterRootEdit = await getOrAnalyzeRepository(tmpDir, 'perf05-gitignore');
+      assert.notEqual(afterRootEdit.scanId, first.scanId);
+      assert.equal(afterRootEdit.totalFiles, 2);
+
+      // Edit nested .gitignore to ignore ignoredByNested.ts
+      await writeFile(path.join(tmpDir, 'nested', '.gitignore'), 'ignoredByNested.ts\n');
+      const afterNestedEdit = await getOrAnalyzeRepository(tmpDir, 'perf05-gitignore');
+      assert.notEqual(afterNestedEdit.scanId, afterRootEdit.scanId);
+      assert.equal(afterNestedEdit.totalFiles, 1);
+    } finally {
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidates warm local directory cache on same-size-same-mtime edits via ctimeMs (PERF-05)', async () => {
+    const os = await import('node:os');
+    const { statSync, utimesSync } = await import('node:fs');
+    const { getOrAnalyzeRepository, clearWarmDirCacheForTest } = await import(
+      '../src/services/repositoryAnalyzer.js'
+    );
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf05-mtime-'));
+    try {
+      const target = path.join(tmpDir, 'same.ts');
+      await writeFile(target, 'export const valA = 1;\n');
+      const origStat = statSync(target);
+
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      const first = await getOrAnalyzeRepository(tmpDir, 'perf05-mtime');
+      assert.deepEqual(
+        first.files[0]?.symbols.map((s) => s.name),
+        ['valA']
+      );
+
+      // Overwrite with exact same byte length and restore original atime/mtime
+      await writeFile(target, 'export const valB = 2;\n');
+      utimesSync(target, origStat.atime, origStat.mtime);
+
+      const afterEdit = await getOrAnalyzeRepository(tmpDir, 'perf05-mtime');
+      assert.notEqual(afterEdit.scanId, first.scanId);
+      assert.deepEqual(
+        afterEdit.files[0]?.symbols.map((s) => s.name),
+        ['valB']
+      );
+    } finally {
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalidates warm local directory cache when adding or deleting files in nested dirs (PERF-05)', async () => {
+    const os = await import('node:os');
+    const { getOrAnalyzeRepository, clearWarmDirCacheForTest } = await import(
+      '../src/services/repositoryAnalyzer.js'
+    );
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-perf05-nested-'));
+    try {
+      await mkdir(path.join(tmpDir, 'deep', 'sub'), { recursive: true });
+      await writeFile(path.join(tmpDir, 'deep', 'sub', 'one.ts'), 'export const one = 1;\n');
+
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      const first = await getOrAnalyzeRepository(tmpDir, 'perf05-nested');
+      assert.equal(first.totalFiles, 1);
+
+      // Add file in nested dir
+      await writeFile(path.join(tmpDir, 'deep', 'sub', 'two.ts'), 'export const two = 2;\n');
+      const afterAdd = await getOrAnalyzeRepository(tmpDir, 'perf05-nested');
+      assert.notEqual(afterAdd.scanId, first.scanId);
+      assert.equal(afterAdd.totalFiles, 2);
+
+      // Delete file in nested dir
+      await rm(path.join(tmpDir, 'deep', 'sub', 'one.ts'));
+      const afterDelete = await getOrAnalyzeRepository(tmpDir, 'perf05-nested');
+      assert.notEqual(afterDelete.scanId, afterAdd.scanId);
+      assert.equal(afterDelete.totalFiles, 1);
+    } finally {
+      snapshotStore.clear();
+      clearWarmDirCacheForTest();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

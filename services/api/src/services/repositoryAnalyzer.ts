@@ -286,7 +286,8 @@ async function runAnalyzeRepository(
 interface WarmDirCacheEntry {
   fingerprint: string;
   dirs: Array<{ absPath: string; mtimeMs: number }>;
-  files: Array<{ absPath: string; size: number; mtimeMs: number }>;
+  files: Array<{ absPath: string; size: number; mtimeMs: number; ctimeMs: number }>;
+  ignoreFiles: Array<{ absPath: string; size: number; mtimeMs: number; ctimeMs: number }>;
 }
 
 const MAX_WARM_DIR_CACHE = 50;
@@ -309,10 +310,30 @@ async function isWarmDirCacheValid(entry: WarmDirCacheEntry): Promise<boolean> {
     return false;
   }
 
+  const ignoreOk = await mapWithConcurrency(entry.ignoreFiles, READ_CONCURRENCY, async (ig) => {
+    try {
+      const st = await stat(ig.absPath);
+      return (
+        st.size === ig.size &&
+        Math.trunc(st.mtimeMs) === ig.mtimeMs &&
+        Math.trunc(st.ctimeMs) === ig.ctimeMs
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (ignoreOk.some((ok) => !ok)) {
+    return false;
+  }
+
   const fileOk = await mapWithConcurrency(entry.files, READ_CONCURRENCY, async (file) => {
     try {
       const st = await stat(file.absPath);
-      return st.size === file.size && Math.trunc(st.mtimeMs) === file.mtimeMs;
+      return (
+        st.size === file.size &&
+        Math.trunc(st.mtimeMs) === file.mtimeMs &&
+        Math.trunc(st.ctimeMs) === file.ctimeMs
+      );
     } catch {
       return false;
     }
@@ -325,7 +346,7 @@ async function computeStatFingerprint(
   files: SourceFile[]
 ): Promise<{ fingerprint: string; cacheEntry: WarmDirCacheEntry }> {
   const hash = crypto.createHash("sha256");
-  const fileEntries: Array<{ absPath: string; size: number; mtimeMs: number }> = [];
+  const fileEntries: Array<{ absPath: string; size: number; mtimeMs: number; ctimeMs: number }> = [];
   const resolvedRoot = path.resolve(rootDirectory);
   const dirSet = new Set<string>([resolvedRoot]);
 
@@ -341,19 +362,39 @@ async function computeStatFingerprint(
     try {
       const st = await stat(absPath);
       const mtimeMs = Math.trunc(st.mtimeMs);
-      fileEntries.push({ absPath, size: st.size, mtimeMs });
-      return `${file.path}:${st.size}:${mtimeMs}`;
+      const ctimeMs = Math.trunc(st.ctimeMs);
+      fileEntries.push({ absPath, size: st.size, mtimeMs, ctimeMs });
+      return `${file.path}:${st.size}:${mtimeMs}:${ctimeMs}`;
     } catch {
       return `${file.path}:missing`;
     }
   });
 
-  const dirEntries = await mapWithConcurrency(Array.from(dirSet), READ_CONCURRENCY, async (dirPath) => {
+  const dirList = Array.from(dirSet);
+  const dirEntries = await mapWithConcurrency(dirList, READ_CONCURRENCY, async (dirPath) => {
     try {
       const st = await stat(dirPath);
       return { absPath: dirPath, mtimeMs: Math.trunc(st.mtimeMs) };
     } catch {
       return { absPath: dirPath, mtimeMs: -1 };
+    }
+  });
+
+  const ignoreFiles: Array<{ absPath: string; size: number; mtimeMs: number; ctimeMs: number }> = [];
+  await mapWithConcurrency(dirList, READ_CONCURRENCY, async (dirPath) => {
+    const igPath = path.join(dirPath, ".gitignore");
+    try {
+      const st = await stat(igPath);
+      if (st.isFile()) {
+        ignoreFiles.push({
+          absPath: igPath,
+          size: st.size,
+          mtimeMs: Math.trunc(st.mtimeMs),
+          ctimeMs: Math.trunc(st.ctimeMs),
+        });
+      }
+    } catch {
+      // No .gitignore in this directory
     }
   });
 
@@ -368,6 +409,7 @@ async function computeStatFingerprint(
       fingerprint,
       dirs: dirEntries,
       files: fileEntries,
+      ignoreFiles,
     },
   };
 }

@@ -15,6 +15,7 @@ export interface AppLimits {
 
 export interface AppConfig {
   port: number;
+  host: string;
   nodeEnv: SupportedEnvironment;
   isServerless: boolean;
   trustProxy: boolean | number | string;
@@ -230,6 +231,7 @@ export function parseAndValidateConfig(
 
   const parsedConfig: AppConfig = {
     port,
+    host: rawEnv.HOST?.trim() || '127.0.0.1',
     nodeEnv,
     isServerless,
     trustProxy,

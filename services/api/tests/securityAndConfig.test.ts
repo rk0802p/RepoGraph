@@ -511,3 +511,11 @@ test('SEC-02: POST /api/repositories rejects oversized name and disallowed remot
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('SEC-02: API host defaults to 127.0.0.1 and is configurable via HOST', () => {
+  const defaultCfg = parseAndValidateConfig({});
+  assert.equal(defaultCfg.config.host, '127.0.0.1');
+
+  const customCfg = parseAndValidateConfig({ HOST: '0.0.0.0' });
+  assert.equal(customCfg.config.host, '0.0.0.0');
+});
