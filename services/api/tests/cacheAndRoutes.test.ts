@@ -288,4 +288,61 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('invalidates cache when editing dirty files beyond 200 entries and falls back deterministically on git status failure (COR-01)', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const os = await import('node:os');
+    const { getOrAnalyzeRepository } = await import('../src/services/repositoryAnalyzer.js');
+    const { getRepositoryFingerprint } = await import('../src/services/workspaceResolver.js');
+
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-cor01-'));
+    try {
+      execFileSync('git', ['init'], { cwd: tmpDir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmpDir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmpDir, stdio: 'ignore' });
+      await writeFile(path.join(tmpDir, 'base.ts'), 'export const base = 1;\n');
+      execFileSync('git', ['add', 'base.ts'], { cwd: tmpDir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: tmpDir, stdio: 'ignore' });
+
+      for (let i = 0; i < 205; i += 1) {
+        await writeFile(
+          path.join(tmpDir, `f_${String(i).padStart(3, '0')}.ts`),
+          `export function fn_${i}() { return ${i}; }\n`
+        );
+      }
+
+      snapshotStore.clear();
+      const first = await getOrAnalyzeRepository(tmpDir, 'cor01-repo');
+      const target = 'f_202.ts';
+      assert.deepEqual(
+        first.files.find((f) => f.path === target)?.symbols.map((s) => s.name),
+        ['fn_202']
+      );
+
+      await writeFile(path.join(tmpDir, target), 'export function fn_202_updated() { return 999; }\n');
+      const second = await getOrAnalyzeRepository(tmpDir, 'cor01-repo');
+      assert.notEqual(second.scanId, first.scanId);
+      assert.deepEqual(
+        second.files.find((f) => f.path === target)?.symbols.map((s) => s.name),
+        ['fn_202_updated']
+      );
+
+      // Simulated git status failure/timeout/maxBuffer overflow must fall back deterministically to 'HEAD'
+      const fp1 = await getRepositoryFingerprint(tmpDir, {
+        execGitStatus: async () => {
+          throw new Error('stdout maxBuffer length exceeded');
+        },
+      });
+      const fp2 = await getRepositoryFingerprint(tmpDir, {
+        execGitStatus: async () => {
+          throw new Error('ETIMEDOUT');
+        },
+      });
+      assert.equal(fp1.commitSha, 'HEAD');
+      assert.equal(fp2.commitSha, 'HEAD');
+    } finally {
+      snapshotStore.clear();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
