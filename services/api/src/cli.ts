@@ -144,7 +144,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         '',
         'Usage:',
         '  repograph analyze [path] [--format json|markdown]',
-        '  repograph impact <file...> [--repo path] [--format json|markdown|sarif]',
+        '  repograph impact <file...> [--repo path | repoPath] [--format json|markdown|sarif]',
         '  repograph diagnostics [path] [--format json|markdown]',
         '  repograph mcp [repoPath]',
       ].join('\n'),

@@ -198,6 +198,10 @@ npm run benchmark
 
 # Run self-analysis edge accuracy check (vs. TypeScript compiler resolution)
 npm run accuracy
+
+# CLI usage (single-file backward-compatible or multi-file impact)
+npm run -s repograph -- impact <file> [repoPath] --format markdown
+npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 ```
 
 ---
