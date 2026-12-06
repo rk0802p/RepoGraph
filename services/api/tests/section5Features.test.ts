@@ -174,3 +174,20 @@ def complex_fn(
   assert.equal(sym.startLine, 2);
   assert.equal(sym.endLine, 5);
 });
+
+test("REL-02: MCP returns -32602 for unknown tool and handles null JSON lines without crashing", async () => {
+  const unknownToolResp = await handleMcpMessage({
+    jsonrpc: "2.0",
+    id: 42,
+    method: "tools/call",
+    params: { name: "nonexistent_tool", arguments: { repoPath: "/nonexistent/path" } },
+  });
+  assert.ok(unknownToolResp?.error);
+  assert.equal(unknownToolResp.id, 42);
+  assert.equal(unknownToolResp.error.code, -32602);
+
+  const nullResp = await handleMcpMessage(null as unknown as Parameters<typeof handleMcpMessage>[0]);
+  assert.ok(nullResp?.error);
+  assert.equal(nullResp.id, null);
+  assert.equal(nullResp.error.code, -32600);
+});

@@ -79,6 +79,14 @@ export async function handleMcpMessage(
   request: JsonRpcRequest,
   defaultRepoPath = '.'
 ): Promise<JsonRpcResponse | null> {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
+  }
+
   const id = request.id ?? null;
 
   if (request.method === 'notifications/initialized') {
@@ -109,6 +117,15 @@ export async function handleMcpMessage(
     const params = request.params ?? {};
     const toolName = String(params.name ?? '');
     const args = (params.arguments ?? {}) as Record<string, unknown>;
+
+    if (!MCP_TOOLS.some((t) => t.name === toolName)) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32602, message: `Unknown tool: ${toolName}` },
+      };
+    }
+
     const repoPath = typeof args.repoPath === 'string' && args.repoPath.trim() ? args.repoPath : defaultRepoPath;
 
     const resolved = await resolveRepository(repoPath);
@@ -187,12 +204,6 @@ export async function handleMcpMessage(
         },
       };
     }
-
-    return {
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Unknown tool: ${toolName}` },
-    };
   }
 
   return {
@@ -211,12 +222,9 @@ export async function startMcpStdioServer(defaultRepoPath = '.'): Promise<void> 
   for await (const line of rl) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+    let parsed: JsonRpcRequest | null = null;
     try {
-      const parsed = JSON.parse(trimmed) as JsonRpcRequest;
-      const response = await handleMcpMessage(parsed, defaultRepoPath);
-      if (response) {
-        process.stdout.write(JSON.stringify(response) + '\n');
-      }
+      parsed = JSON.parse(trimmed) as JsonRpcRequest;
     } catch (err: unknown) {
       const errResp: JsonRpcResponse = {
         jsonrpc: '2.0',
@@ -224,6 +232,24 @@ export async function startMcpStdioServer(defaultRepoPath = '.'): Promise<void> 
         error: {
           code: -32700,
           message: err instanceof Error ? err.message : 'Parse error',
+        },
+      };
+      process.stdout.write(JSON.stringify(errResp) + '\n');
+      continue;
+    }
+
+    try {
+      const response = await handleMcpMessage(parsed as JsonRpcRequest, defaultRepoPath);
+      if (response) {
+        process.stdout.write(JSON.stringify(response) + '\n');
+      }
+    } catch (err: unknown) {
+      const errResp: JsonRpcResponse = {
+        jsonrpc: '2.0',
+        id: parsed?.id ?? null,
+        error: {
+          code: -32603,
+          message: err instanceof Error ? err.message : 'Internal error',
         },
       };
       process.stdout.write(JSON.stringify(errResp) + '\n');
