@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { parseAndValidateConfig } from '../src/config/index.js';
 import { resolveRepository } from '../src/services/workspaceResolver.js';
 
@@ -70,6 +71,7 @@ test('allows stateless production configuration without DATABASE_URL when REQUIR
     VERCEL: '1',
     VERCEL_URL: 'repograph-demo.vercel.app',
     GITHUB_TOKEN: 'ghp_test_token',
+    REPOGRAPH_API_KEY: 'prod-secret-key',
   });
   assert.equal(result.valid, true);
   assert.equal(result.errors.length, 0);
@@ -106,6 +108,7 @@ test('accepts valid production configuration with secure credentials and comma-s
     CORS_ORIGIN: 'https://repograph.internal, https://admin.repograph.internal',
     DATABASE_URL: 'postgresql://prod_user:strong_prod_pass@db.internal:5432/repograph_prod',
     REDIS_URL: 'redis://redis.internal:6379',
+    REPOGRAPH_API_KEY: 'prod-secret-key',
   });
   assert.equal(result.valid, true);
   assert.equal(result.errors.length, 0);
@@ -256,5 +259,135 @@ test('enforces gzip compression, security headers, configurable trust proxy, and
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await new Promise<void>((resolve) => rlServer.close(() => resolve()));
+  }
+});
+
+test('SEC-02: requires REPOGRAPH_API_KEY in production unless explicitly disabled', () => {
+  const missingKey = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    CORS_ORIGIN: 'https://app.repograph.io',
+  });
+  assert.equal(missingKey.result.valid, false);
+  assert.ok(missingKey.result.errors.some((e) => e.includes('REPOGRAPH_API_KEY')));
+
+  const disabledAuth = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    CORS_ORIGIN: 'https://app.repograph.io',
+    ALLOW_UNAUTHENTICATED_API: 'true',
+  });
+  assert.equal(disabledAuth.result.valid, true);
+});
+
+test('SEC-02: API-key auth protects /api/repositories/* while keeping /api/health open', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp({ apiKey: 'top-secret-key' });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/health`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/repositories`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'wrong' } })).status,
+      401
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { Authorization: 'Bearer top-secret-key' } })).status,
+      200
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: remote clone withholds GITHUB_TOKEN for unauthenticated callers and sweeps orphaned clone dirs', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { existsSync } = await import('node:fs');
+  const {
+    CLONE_CACHE_ROOT,
+    clearCloneCache,
+    cloneRemoteRepository,
+    sweepOrphanedCloneDirs,
+  } = await import('../src/services/remoteRepoService.js');
+
+  const prevToken = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_server_secret_token';
+  await clearCloneCache();
+
+  const seenAuthHeaders: Array<string | null> = [];
+  const fakeFetch = (async (_url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seenAuthHeaders.push(headers.get('authorization'));
+    return new Response('not found', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  try {
+    await assert.rejects(() =>
+      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
+        allowPrivateToken: false,
+        fetchFn: fakeFetch,
+      })
+    );
+    await assert.rejects(() =>
+      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
+        allowPrivateToken: true,
+        fetchFn: fakeFetch,
+      })
+    );
+
+    assert.equal(seenAuthHeaders[0], null);
+    assert.equal(seenAuthHeaders[1], 'Bearer ghp_server_secret_token');
+
+    // Orphaned clone dir on disk without valid metadata or expired TTL is swept
+    const orphanDir = path.join(CLONE_CACHE_ROOT, 'orphan-dir-test');
+    await mkdir(orphanDir, { recursive: true });
+    await writeFile(path.join(orphanDir, '.repograph-meta.json'), JSON.stringify({ lastAccessedAt: 0 }));
+    const swept = await sweepOrphanedCloneDirs(60_000);
+    assert.ok(swept >= 1);
+    assert.equal(existsSync(orphanDir), false);
+  } finally {
+    if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevToken;
+    await clearCloneCache();
+  }
+});
+
+test('SEC-02: POST /api/repositories validates name/url length and uses UUID ids', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const longNameRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'a'.repeat(121) }),
+    });
+    assert.equal(longNameRes.status, 400);
+
+    const badUrlRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'file:///etc/passwd' }),
+    });
+    assert.equal(badUrlRes.status, 400);
+
+    const okRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'https://github.com/octocat/Hello-World' }),
+    });
+    assert.equal(okRes.status, 201);
+    const created = (await okRes.json()) as { id: string };
+    assert.match(created.id, /^repo-[0-9a-f-]{36}$/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

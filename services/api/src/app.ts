@@ -4,6 +4,7 @@ import compression from 'compression';
 import { config } from './config/index.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { createApiKeyAuth } from './middleware/auth.js';
 import { apiRouter } from './routes/index.js';
 
 function resolveCorsOrigin(corsOrigin: string): boolean | string | string[] {
@@ -20,7 +21,7 @@ function resolveCorsOrigin(corsOrigin: string): boolean | string | string[] {
   return origins.length <= 1 ? (origins[0] ?? false) : origins;
 }
 
-export function createApp(): Express {
+export function createApp(options?: { apiKey?: string }): Express {
   const app = express();
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -37,7 +38,8 @@ export function createApp(): Express {
   app.use(express.urlencoded({ extended: true }));
   app.use(requestLogger);
 
-  // Mount API Router
+  // Mount API Router (protect /api/repositories with optional API-key auth; keep /api/health open)
+  app.use('/api/repositories', createApiKeyAuth(options?.apiKey));
   app.use('/api', apiRouter);
 
   // 404 Handler

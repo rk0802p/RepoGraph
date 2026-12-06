@@ -23,6 +23,8 @@ export interface AppConfig {
   redisUrl: string;
   repositoryWorkspace: string;
   githubToken?: string;
+  apiKey?: string;
+  allowUnauthenticatedApi: boolean;
   limits: AppLimits;
 }
 
@@ -205,6 +207,14 @@ export function parseAndValidateConfig(
   }
 
   const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
+  const apiKey = rawEnv.REPOGRAPH_API_KEY?.trim() || undefined;
+  const allowUnauthenticatedApi = rawEnv.ALLOW_UNAUTHENTICATED_API?.trim().toLowerCase() === 'true';
+
+  if (nodeEnv === 'production' && !apiKey && !allowUnauthenticatedApi) {
+    errors.push(
+      'REPOGRAPH_API_KEY must be configured in production (or set ALLOW_UNAUTHENTICATED_API=true to explicitly disable).'
+    );
+  }
   const rawTrustProxy = rawEnv.TRUST_PROXY?.trim();
   const trustProxy: boolean | number | string = !rawTrustProxy
     ? isServerless
@@ -228,6 +238,8 @@ export function parseAndValidateConfig(
     redisUrl,
     repositoryWorkspace,
     ...(githubToken ? { githubToken } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    allowUnauthenticatedApi,
     limits: {
       maxFiles,
       maxDepth,

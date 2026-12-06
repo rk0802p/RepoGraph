@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'node:crypto';
 import type { Repository, RepositoryRevision } from '@repograph/shared-types';
 import { resolveRepository } from '../services/workspaceResolver.js';
 import { scanRepository } from '../services/repositoryScanner.js';
@@ -34,6 +35,10 @@ const readLimiter = createRateLimiter({
   keyPrefix: 'repo-read',
 });
 
+const MAX_REGISTERED_REPOSITORIES = 500;
+const MAX_REVISIONS_PER_REPO = 50;
+const REPO_NAME_REGEX = /^[A-Za-z0-9_.\-/\s]+$/;
+
 // Storage for dynamically registered repositories
 const registeredRepositories: Map<string, Repository> = new Map([
   [
@@ -51,6 +56,24 @@ const registeredRepositories: Map<string, Repository> = new Map([
 ]);
 
 const registeredRevisions: Map<string, RepositoryRevision[]> = new Map();
+
+function saveRegisteredRepository(repo: Repository): void {
+  if (!registeredRepositories.has(repo.id) && registeredRepositories.size >= MAX_REGISTERED_REPOSITORIES) {
+    for (const key of registeredRepositories.keys()) {
+      if (key !== 'repo-sample-01') {
+        registeredRepositories.delete(key);
+        registeredRevisions.delete(key);
+        break;
+      }
+    }
+  }
+  registeredRepositories.set(repo.id, repo);
+}
+
+function appendRegisteredRevision(repoId: string, revision: RepositoryRevision): void {
+  const existing = registeredRevisions.get(repoId) || [];
+  registeredRevisions.set(repoId, [revision, ...existing].slice(0, MAX_REVISIONS_PER_REPO));
+}
 
 function handleRepositoryError(
   error: unknown,
@@ -127,9 +150,33 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
       return;
     }
 
+    const trimmedName = name.trim();
+    if (trimmedName.length > 120 || !REPO_NAME_REGEX.test(trimmedName)) {
+      res.status(400).json({ error: 'Repository name must be 1-120 safe characters.' });
+      return;
+    }
+
     if (remoteUrl !== undefined && typeof remoteUrl !== 'string') {
       res.status(400).json({ error: 'Invalid remoteUrl' });
       return;
+    }
+
+    const trimmedRemoteUrl = typeof remoteUrl === 'string' ? remoteUrl.trim() : undefined;
+    if (trimmedRemoteUrl && trimmedRemoteUrl.length > 512) {
+      res.status(400).json({ error: 'remoteUrl must be at most 512 characters.' });
+      return;
+    }
+    if (trimmedRemoteUrl) {
+      try {
+        const parsedUrl = new URL(trimmedRemoteUrl);
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          res.status(400).json({ error: 'remoteUrl must use http or https.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Invalid remoteUrl format.' });
+        return;
+      }
     }
 
     const validProviders = ['github', 'gitlab', 'bitbucket', 'local'] as const;
@@ -140,34 +187,32 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
 
     const normalizedBranch =
       typeof defaultBranch === 'string' && defaultBranch.trim().length > 0
-        ? defaultBranch.trim()
+        ? defaultBranch.trim().slice(0, 128)
         : 'main';
 
-    const id = `repo-${Date.now()}`;
+    const id = `repo-${crypto.randomUUID()}`;
     const newRepo: Repository = {
       id,
-      name: name.trim(),
-      remoteUrl: typeof remoteUrl === 'string' ? remoteUrl.trim() : undefined,
+      name: trimmedName,
+      remoteUrl: trimmedRemoteUrl,
       provider: normalizedProvider,
       defaultBranch: normalizedBranch,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
-    registeredRepositories.set(id, newRepo);
-    registeredRevisions.set(id, [
-      {
-        id: `rev-${Date.now()}`,
-        repositoryId: id,
-        commitSha: 'HEAD',
-        branch: normalizedBranch,
-        status: 'ready',
-        progressPercent: 100,
-        totalFiles: 0,
-        totalSymbols: 0,
-        totalEdges: 0,
-      },
-    ]);
+    saveRegisteredRepository(newRepo);
+    appendRegisteredRevision(id, {
+      id: `rev-${crypto.randomUUID()}`,
+      repositoryId: id,
+      commitSha: 'HEAD',
+      branch: normalizedBranch,
+      status: 'ready',
+      progressPercent: 100,
+      totalFiles: 0,
+      totalSymbols: 0,
+      totalEdges: 0,
+    });
 
     res.status(201).json(newRepo);
   } catch (error) {
@@ -230,7 +275,9 @@ repositoriesRouter.post('/analyze', analyzeLimiter, async (req: Request, res: Re
 // POST /api/repositories/clone-analyze (Hardened Remote GitHub Clone + AST Analysis)
 repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res: Response) => {
   try {
-    const cloned = await cloneRemoteRepository(req.body?.url);
+    const cloned = await cloneRemoteRepository(req.body?.url, {
+      allowPrivateToken: Boolean(res.locals.isAuthenticatedCaller),
+    });
     const resolved = await resolveRepository(cloned.id);
 
     if ('error' in resolved) {
@@ -253,7 +300,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
     const existingRepo = registeredRepositories.get(cloned.id);
     const defaultBranch = ('branch' in resolved && resolved.branch) ? resolved.branch : 'main';
 
-    registeredRepositories.set(cloned.id, {
+    saveRegisteredRepository({
       id: cloned.id,
       name: cloned.repoName,
       provider: 'github',
@@ -265,7 +312,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
 
     registeredRevisions.set(cloned.id, [
       {
-        id: `rev-${Date.now()}`,
+        id: `rev-${crypto.randomUUID()}`,
         repositoryId: cloned.id,
         commitSha: ('commitSha' in resolved && resolved.commitSha) ? resolved.commitSha : 'HEAD',
         branch: defaultBranch,
@@ -432,7 +479,7 @@ repositoriesRouter.post('/:id/index', analyzeLimiter, async (req: Request, res: 
     );
 
     const newRevision: RepositoryRevision = {
-      id: `rev-${Date.now()}`,
+      id: `rev-${crypto.randomUUID()}`,
       repositoryId: repoId,
       commitSha: requestedSha,
       branch: requestedBranch,
@@ -444,12 +491,11 @@ repositoriesRouter.post('/:id/index', analyzeLimiter, async (req: Request, res: 
       totalEdges: analysis.summary.totalEdges,
     };
 
-    const existing = registeredRevisions.get(repoId) || [];
-    registeredRevisions.set(repoId, [newRevision, ...existing]);
+    appendRegisteredRevision(repoId, newRevision);
 
     res.status(202).json({
       message: 'Indexing completed successfully',
-      jobId: `job-${Date.now()}`,
+      jobId: `job-${crypto.randomUUID()}`,
       revision: newRevision,
       ...(analysis.scanId ? { scanId: analysis.scanId } : {}),
     });

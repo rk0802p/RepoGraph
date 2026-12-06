@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { config, validateConfig } from './config/index.js';
+import { sweepOrphanedCloneDirs } from './services/remoteRepoService.js';
 
 const validation = validateConfig(config);
 if (!validation.valid) {
@@ -17,6 +18,7 @@ if (validation.warnings.length > 0) {
 }
 
 const app = createApp();
+void sweepOrphanedCloneDirs().catch(() => undefined);
 
 if (!config.isServerless) {
   const server = app.listen(config.port, () => {

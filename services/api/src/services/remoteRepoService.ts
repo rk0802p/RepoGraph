@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createWriteStream, existsSync, readFileSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -59,6 +59,7 @@ export interface CloneRemoteOptions {
   maxEntries?: number;
   maxRepoSizeMb?: number;
   maxFiles?: number;
+  allowPrivateToken?: boolean;
   fetchFn?: typeof fetch;
 }
 
@@ -309,6 +310,61 @@ export async function clearCloneCache(): Promise<void> {
   );
 }
 
+/**
+ * Sweeps orphaned clone directories left on disk from previous process lifetimes.
+ */
+export async function sweepOrphanedCloneDirs(
+  ttlMs: number = DEFAULT_CLONE_TTL_MS
+): Promise<number> {
+  if (!existsSync(CLONE_CACHE_ROOT)) {
+    return 0;
+  }
+
+  let removed = 0;
+  const now = Date.now();
+  const activeDirs = new Set(Array.from(cloneCache.values()).map((e) => path.resolve(e.targetDir)));
+  const entries = await readdir(CLONE_CACHE_ROOT, { withFileTypes: true });
+
+  for (const dirEntry of entries) {
+    if (!dirEntry.isDirectory()) continue;
+    const fullDir = path.join(CLONE_CACHE_ROOT, dirEntry.name);
+    if (activeDirs.has(path.resolve(fullDir))) continue;
+
+    let shouldDelete = false;
+    const metaPath = path.join(fullDir, CLONE_META_FILENAME);
+    if (!existsSync(metaPath)) {
+      shouldDelete = true;
+    } else {
+      try {
+        const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as { lastAccessedAt?: number };
+        if (typeof parsed.lastAccessedAt !== 'number' || now - parsed.lastAccessedAt > ttlMs) {
+          shouldDelete = true;
+        }
+      } catch {
+        shouldDelete = true;
+      }
+    }
+
+    if (!shouldDelete) {
+      try {
+        const st = await stat(fullDir);
+        if (now - st.mtimeMs > ttlMs) {
+          shouldDelete = true;
+        }
+      } catch {
+        shouldDelete = true;
+      }
+    }
+
+    if (shouldDelete) {
+      await rm(fullDir, { recursive: true, force: true }).catch(() => undefined);
+      removed += 1;
+    }
+  }
+
+  return removed;
+}
+
 async function extractTarballStream(
   body: ReadableStream<Uint8Array>,
   targetDir: string,
@@ -470,24 +526,29 @@ export async function cloneRemoteRepository(
   const maxFiles = options.maxFiles ?? config.limits.maxFiles;
   const runFetch = options.fetchFn ?? fetch;
 
+  const allowPrivateToken = Boolean(options.allowPrivateToken);
+  const cacheKey = allowPrivateToken ? `priv:${validated.hash}` : validated.hash;
+  const dirName = allowPrivateToken ? `priv-${validated.hash}` : validated.hash;
+  const entryId = allowPrivateToken ? `repo-gh-priv-${validated.hash}` : validated.id;
+
   await evictStaleClones(ttlMs, maxEntries);
 
-  const existing = cloneCache.get(validated.hash);
+  const existing = cloneCache.get(cacheKey);
   if (existing && existsSync(existing.targetDir)) {
     existing.lastAccessedAt = Date.now();
-    cloneCache.delete(validated.hash);
-    cloneCache.set(validated.hash, existing);
+    cloneCache.delete(cacheKey);
+    cloneCache.set(cacheKey, existing);
     return existing;
   }
 
-  const inflight = inFlightClones.get(validated.hash);
+  const inflight = inFlightClones.get(cacheKey);
   if (inflight) {
     return inflight;
   }
 
   const clonePromise = (async (): Promise<CachedCloneEntry> => {
     await mkdir(CLONE_CACHE_ROOT, { recursive: true });
-    const targetDir = path.join(CLONE_CACHE_ROOT, validated.hash);
+    const targetDir = path.join(CLONE_CACHE_ROOT, dirName);
 
     // Ensure clean target directory before extracting
     await rm(targetDir, { recursive: true, force: true });
@@ -498,7 +559,7 @@ export async function cloneRemoteRepository(
       Accept: 'application/vnd.github+json',
       'User-Agent': 'RepoGraph/1.0',
     };
-    const githubToken = process.env.GITHUB_TOKEN?.trim();
+    const githubToken = allowPrivateToken ? process.env.GITHUB_TOKEN?.trim() : undefined;
     if (githubToken) {
       headers.Authorization = `Bearer ${githubToken}`;
     }
@@ -569,8 +630,8 @@ export async function cloneRemoteRepository(
 
     const now = Date.now();
     const entry: CachedCloneEntry = {
-      id: validated.id,
-      hash: validated.hash,
+      id: entryId,
+      hash: cacheKey,
       owner: validated.owner,
       repo: validated.repo,
       repoName: validated.repoName,
@@ -589,17 +650,17 @@ export async function cloneRemoteRepository(
       'utf8'
     );
 
-    cloneCache.set(validated.hash, entry);
+    cloneCache.set(cacheKey, entry);
     cloneById.set(entry.id, entry);
     await evictStaleClones(ttlMs, maxEntries);
 
     return entry;
   })();
 
-  inFlightClones.set(validated.hash, clonePromise);
+  inFlightClones.set(cacheKey, clonePromise);
   try {
     return await clonePromise;
   } finally {
-    inFlightClones.delete(validated.hash);
+    inFlightClones.delete(cacheKey);
   }
 }
