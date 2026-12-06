@@ -35,7 +35,7 @@ const readLimiter = createRateLimiter({
   keyPrefix: 'repo-read',
 });
 
-const MAX_REGISTERED_REPOSITORIES = 500;
+export const MAX_REGISTERED_REPOSITORIES = 500;
 const MAX_REVISIONS_PER_REPO = 50;
 const REPO_NAME_REGEX = /^[A-Za-z0-9_.\-/\s]+$/;
 
@@ -57,17 +57,21 @@ const registeredRepositories: Map<string, Repository> = new Map([
 
 const registeredRevisions: Map<string, RepositoryRevision[]> = new Map();
 
-function saveRegisteredRepository(repo: Repository): void {
+function saveRegisteredRepository(repo: Repository): boolean {
   if (!registeredRepositories.has(repo.id) && registeredRepositories.size >= MAX_REGISTERED_REPOSITORIES) {
-    for (const key of registeredRepositories.keys()) {
-      if (key !== 'repo-sample-01') {
-        registeredRepositories.delete(key);
-        registeredRevisions.delete(key);
-        break;
-      }
-    }
+    return false;
   }
   registeredRepositories.set(repo.id, repo);
+  return true;
+}
+
+export function clearRegisteredRepositoriesForTest(): void {
+  for (const key of Array.from(registeredRepositories.keys())) {
+    if (key !== 'repo-sample-01') {
+      registeredRepositories.delete(key);
+      registeredRevisions.delete(key);
+    }
+  }
 }
 
 function appendRegisteredRevision(repoId: string, revision: RepositoryRevision): void {
@@ -201,7 +205,12 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
       updatedAt: new Date().toISOString(),
     };
 
-    saveRegisteredRepository(newRepo);
+    if (!saveRegisteredRepository(newRepo)) {
+      res.status(429).json({
+        error: `Repository registry capacity limit (${MAX_REGISTERED_REPOSITORIES}) reached.`,
+      });
+      return;
+    }
     appendRegisteredRevision(id, {
       id: `rev-${crypto.randomUUID()}`,
       repositoryId: id,

@@ -314,34 +314,33 @@ export async function clearCloneCache(): Promise<void> {
  * Sweeps orphaned clone directories left on disk from previous process lifetimes.
  */
 export async function sweepOrphanedCloneDirs(
-  ttlMs: number = DEFAULT_CLONE_TTL_MS
+  ttlMs: number = DEFAULT_CLONE_TTL_MS,
+  cacheRoot: string = CLONE_CACHE_ROOT
 ): Promise<number> {
-  if (!existsSync(CLONE_CACHE_ROOT)) {
+  if (!existsSync(cacheRoot)) {
     return 0;
   }
 
   let removed = 0;
   const now = Date.now();
   const activeDirs = new Set(Array.from(cloneCache.values()).map((e) => path.resolve(e.targetDir)));
-  const entries = await readdir(CLONE_CACHE_ROOT, { withFileTypes: true });
+  const entries = await readdir(cacheRoot, { withFileTypes: true });
 
   for (const dirEntry of entries) {
     if (!dirEntry.isDirectory()) continue;
-    const fullDir = path.join(CLONE_CACHE_ROOT, dirEntry.name);
+    const fullDir = path.join(cacheRoot, dirEntry.name);
     if (activeDirs.has(path.resolve(fullDir))) continue;
 
     let shouldDelete = false;
     const metaPath = path.join(fullDir, CLONE_META_FILENAME);
-    if (!existsSync(metaPath)) {
-      shouldDelete = true;
-    } else {
+    if (existsSync(metaPath)) {
       try {
         const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as { lastAccessedAt?: number };
-        if (typeof parsed.lastAccessedAt !== 'number' || now - parsed.lastAccessedAt > ttlMs) {
+        if (typeof parsed.lastAccessedAt === 'number' && now - parsed.lastAccessedAt > ttlMs) {
           shouldDelete = true;
         }
       } catch {
-        shouldDelete = true;
+        // Corrupt metadata: only delete if directory itself is older than TTL
       }
     }
 
@@ -352,7 +351,7 @@ export async function sweepOrphanedCloneDirs(
           shouldDelete = true;
         }
       } catch {
-        shouldDelete = true;
+        shouldDelete = false;
       }
     }
 

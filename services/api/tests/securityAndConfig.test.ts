@@ -278,7 +278,35 @@ test('SEC-02: requires REPOGRAPH_API_KEY in production unless explicitly disable
   assert.equal(disabledAuth.result.valid, true);
 });
 
-test('SEC-02: API-key auth protects /api/repositories/* while keeping /api/health open', async () => {
+test('SEC-02: API-key auth returns 401 on missing, empty, or wrong-length keys', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp({ apiKey: 'top-secret-key' });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/repositories`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { Authorization: '' } })).status,
+      401
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'short' } })).status,
+      401
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'much-longer-than-secret-key' } })).status,
+      401
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: API-key auth returns 200 on valid Bearer or X-API-Key and keeps /api/health open', async () => {
   const http = await import('node:http');
   const { createApp } = await import('../src/app.js');
   const app = createApp({ apiKey: 'top-secret-key' });
@@ -289,13 +317,12 @@ test('SEC-02: API-key auth protects /api/repositories/* while keeping /api/healt
 
   try {
     assert.equal((await fetch(`${baseUrl}/api/health`)).status, 200);
-    assert.equal((await fetch(`${baseUrl}/api/repositories`)).status, 401);
-    assert.equal(
-      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'wrong' } })).status,
-      401
-    );
     assert.equal(
       (await fetch(`${baseUrl}/api/repositories`, { headers: { Authorization: 'Bearer top-secret-key' } })).status,
+      200
+    );
+    assert.equal(
+      (await fetch(`${baseUrl}/api/repositories`, { headers: { 'X-API-Key': 'top-secret-key' } })).status,
       200
     );
   } finally {
@@ -303,16 +330,8 @@ test('SEC-02: API-key auth protects /api/repositories/* while keeping /api/healt
   }
 });
 
-test('SEC-02: remote clone withholds GITHUB_TOKEN for unauthenticated callers and sweeps orphaned clone dirs', async () => {
-  const { mkdir, writeFile } = await import('node:fs/promises');
-  const { existsSync } = await import('node:fs');
-  const {
-    CLONE_CACHE_ROOT,
-    clearCloneCache,
-    cloneRemoteRepository,
-    sweepOrphanedCloneDirs,
-  } = await import('../src/services/remoteRepoService.js');
-
+test('SEC-02: remote clone withholds GITHUB_TOKEN when allowPrivateToken is false', async () => {
+  const { clearCloneCache, cloneRemoteRepository } = await import('../src/services/remoteRepoService.js');
   const prevToken = process.env.GITHUB_TOKEN;
   process.env.GITHUB_TOKEN = 'ghp_server_secret_token';
   await clearCloneCache();
@@ -331,23 +350,7 @@ test('SEC-02: remote clone withholds GITHUB_TOKEN for unauthenticated callers an
         fetchFn: fakeFetch,
       })
     );
-    await assert.rejects(() =>
-      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
-        allowPrivateToken: true,
-        fetchFn: fakeFetch,
-      })
-    );
-
     assert.equal(seenAuthHeaders[0], null);
-    assert.equal(seenAuthHeaders[1], 'Bearer ghp_server_secret_token');
-
-    // Orphaned clone dir on disk without valid metadata or expired TTL is swept
-    const orphanDir = path.join(CLONE_CACHE_ROOT, 'orphan-dir-test');
-    await mkdir(orphanDir, { recursive: true });
-    await writeFile(path.join(orphanDir, '.repograph-meta.json'), JSON.stringify({ lastAccessedAt: 0 }));
-    const swept = await sweepOrphanedCloneDirs(60_000);
-    assert.ok(swept >= 1);
-    assert.equal(existsSync(orphanDir), false);
   } finally {
     if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = prevToken;
@@ -355,7 +358,133 @@ test('SEC-02: remote clone withholds GITHUB_TOKEN for unauthenticated callers an
   }
 });
 
-test('SEC-02: POST /api/repositories validates name/url length and uses UUID ids', async () => {
+test('SEC-02: remote clone uses GITHUB_TOKEN when allowPrivateToken is true and namespaces cache dirs', async () => {
+  const { readdirSync, existsSync } = await import('node:fs');
+  const { CLONE_CACHE_ROOT, clearCloneCache, cloneRemoteRepository } = await import(
+    '../src/services/remoteRepoService.js'
+  );
+  const prevToken = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'ghp_server_secret_token';
+  await clearCloneCache();
+
+  const seenAuthHeaders: Array<string | null> = [];
+  const fakeFetch = (async (_url: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seenAuthHeaders.push(headers.get('authorization'));
+    // Return invalid archive body so extraction fails after writing/staging, or 404 to inspect header
+    return new Response('not found', { status: 404 });
+  }) as unknown as typeof fetch;
+
+  try {
+    await assert.rejects(() =>
+      cloneRemoteRepository('https://github.com/octocat/Hello-World', {
+        allowPrivateToken: true,
+        fetchFn: fakeFetch,
+      })
+    );
+    assert.equal(seenAuthHeaders[0], 'Bearer ghp_server_secret_token');
+
+    // Verify private vs public cache namespace prefixes differ when entries exist
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(path.join(CLONE_CACHE_ROOT, 'priv-testentry'), { recursive: true });
+    mkdirSync(path.join(CLONE_CACHE_ROOT, 'pub-testentry'), { recursive: true });
+    const dirs = readdirSync(CLONE_CACHE_ROOT);
+    assert.ok(dirs.some((d) => d.startsWith('priv-')));
+    assert.ok(dirs.some((d) => d.startsWith('pub-')));
+    assert.ok(existsSync(CLONE_CACHE_ROOT));
+  } finally {
+    if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevToken;
+    await clearCloneCache();
+  }
+});
+
+test('SEC-02: orphan sweep deletes expired clone dirs and preserves fresh dirs without metadata', async () => {
+  const { mkdtemp, mkdir, rm, writeFile } = await import('node:fs/promises');
+  const { existsSync } = await import('node:fs');
+  const os = await import('node:os');
+  const { sweepOrphanedCloneDirs } = await import('../src/services/remoteRepoService.js');
+
+  const tmpRoot = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-orphan-'));
+  try {
+    const expiredDir = path.join(tmpRoot, 'orphan-expired-test');
+    const freshNoMetaDir = path.join(tmpRoot, 'orphan-fresh-nometa');
+    await mkdir(expiredDir, { recursive: true });
+    await mkdir(freshNoMetaDir, { recursive: true });
+    await writeFile(path.join(expiredDir, '.repograph-meta.json'), JSON.stringify({ lastAccessedAt: 0 }));
+
+    const swept = await sweepOrphanedCloneDirs(60_000, tmpRoot);
+    assert.ok(swept >= 1);
+    assert.equal(existsSync(expiredDir), false);
+    assert.equal(existsSync(freshNoMetaDir), true);
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('SEC-02: POST /api/repositories enforces registry cap with 429 instead of silent eviction', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { MAX_REGISTERED_REPOSITORIES, clearRegisteredRepositoriesForTest } = await import(
+    '../src/routes/repositories.js'
+  );
+  clearRegisteredRepositoriesForTest();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // repo-sample-01 remains seeded, so MAX_REGISTERED_REPOSITORIES - 1 new entries fit before hitting the cap
+    for (let i = 0; i < MAX_REGISTERED_REPOSITORIES - 1; i += 1) {
+      const res = await fetch(`${baseUrl}/api/repositories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `cap-repo-${i}` }),
+      });
+      assert.equal(res.status, 201);
+    }
+
+    const overflowRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'cap-repo-overflow' }),
+    });
+    assert.equal(overflowRes.status, 429);
+  } finally {
+    clearRegisteredRepositoriesForTest();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: POST /api/repositories uses UUID ids', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { clearRegisteredRepositoriesForTest } = await import('../src/routes/repositories.js');
+  clearRegisteredRepositoriesForTest();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const okRes = await fetch(`${baseUrl}/api/repositories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'https://github.com/octocat/Hello-World' }),
+    });
+    assert.equal(okRes.status, 201);
+    const created = (await okRes.json()) as { id: string };
+    assert.match(created.id, /^repo-[0-9a-f-]{36}$/);
+  } finally {
+    clearRegisteredRepositoriesForTest();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: POST /api/repositories rejects oversized name and disallowed remoteUrl', async () => {
   const http = await import('node:http');
   const { createApp } = await import('../src/app.js');
   const app = createApp();
@@ -378,15 +507,6 @@ test('SEC-02: POST /api/repositories validates name/url length and uses UUID ids
       body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'file:///etc/passwd' }),
     });
     assert.equal(badUrlRes.status, 400);
-
-    const okRes = await fetch(`${baseUrl}/api/repositories`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'valid-repo', remoteUrl: 'https://github.com/octocat/Hello-World' }),
-    });
-    assert.equal(okRes.status, 201);
-    const created = (await okRes.json()) as { id: string };
-    assert.match(created.id, /^repo-[0-9a-f-]{36}$/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

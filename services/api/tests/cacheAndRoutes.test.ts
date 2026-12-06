@@ -386,4 +386,18 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('resolves stat-based fingerprint for a subfolder of a git repo without escaping to parent git repo (COR-01)', async () => {
+    const { getRepositoryFingerprint } = await import('../src/services/workspaceResolver.js');
+    const { getOrAnalyzeRepository } = await import('../src/services/repositoryAnalyzer.js');
+    const subfolder = path.resolve(process.cwd(), '..', '..', 'packages', 'shared-types');
+    const fp = await getRepositoryFingerprint(subfolder);
+    assert.equal(fp.commitSha, 'HEAD');
+    snapshotStore.clear();
+    const analysis = await getOrAnalyzeRepository(subfolder, 'shared-types');
+    const stored = snapshotStore.getById(analysis.scanId);
+    assert.ok(stored);
+    assert.match(stored.workingTreeFingerprint ?? '', /^stat-/);
+    snapshotStore.clear();
+  });
 });
