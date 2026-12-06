@@ -331,6 +331,7 @@ export interface CodeImport {
   isDynamic?: boolean;
   isTypeOnly?: boolean;
   importedNames?: string[];
+  importAliases?: Record<string, string>;
 }
 
 export interface SymbolReference {
@@ -338,6 +339,8 @@ export interface SymbolReference {
   targetName: string;
   relationType: 'CALLS' | 'EXTENDS' | 'IMPLEMENTS';
   line: number;
+  receiverName?: string;
+  receiverType?: string;
 }
 
 export interface ResolvedImport extends CodeImport {

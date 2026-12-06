@@ -329,26 +329,95 @@ function findEnclosingSymbolName(
   return best?.name ?? null;
 }
 
-function extractTreeSitterImportedNames(node: Parser.SyntaxNode): string[] {
+function extractTreeSitterImportedNames(node: Parser.SyntaxNode): {
+  importedNames: string[];
+  importAliases: Record<string, string>;
+} {
   const names: string[] = [];
+  const aliases: Record<string, string> = {};
+
+  if (node.type === "export_statement") {
+    const exportClause = node.namedChildren.find((c) => c.type === "export_clause");
+    if (!exportClause) {
+      return { importedNames: names, importAliases: aliases };
+    }
+    for (const spec of exportClause.namedChildren) {
+      if (spec.type === "export_specifier") {
+        const orig = spec.childForFieldName("name") ?? spec.namedChildren[0];
+        const alias = spec.childForFieldName("alias");
+        if (orig) names.push(orig.text);
+        if (alias) {
+          names.push(alias.text);
+          if (orig) aliases[alias.text] = orig.text;
+        }
+      }
+    }
+    return { importedNames: names, importAliases: aliases };
+  }
+
   const clause = node.namedChildren.find((c) => c.type === "import_clause");
-  if (!clause) return names;
+  if (!clause) return { importedNames: names, importAliases: aliases };
 
   for (const child of clause.namedChildren) {
     if (child.type === "identifier") {
       names.push(child.text, "default");
+      aliases[child.text] = "default";
     } else if (child.type === "named_imports") {
       for (const spec of child.namedChildren) {
         if (spec.type === "import_specifier") {
           const orig = spec.childForFieldName("name") ?? spec.namedChildren[0];
           const alias = spec.childForFieldName("alias");
           if (orig) names.push(orig.text);
-          if (alias) names.push(alias.text);
+          if (alias) {
+            names.push(alias.text);
+            if (orig) aliases[alias.text] = orig.text;
+          }
         }
+      }
+    } else if (child.type === "namespace_import") {
+      const nsIdent = child.namedChildren.find((c) => c.type === "identifier");
+      if (nsIdent) {
+        names.push(nsIdent.text);
       }
     }
   }
-  return names;
+  return { importedNames: names, importAliases: aliases };
+}
+
+function collectTreeSitterVarTypes(root: Parser.SyntaxNode): Map<string, string> {
+  const varTypes = new Map<string, string>();
+  function walk(node: Parser.SyntaxNode): void {
+    if (node.type === "variable_declarator") {
+      const nameNode = node.childForFieldName("name");
+      const typeNode = node.childForFieldName("type");
+      const valueNode = node.childForFieldName("value");
+      if (nameNode?.type === "identifier") {
+        const typeIdent = typeNode?.namedChildren.find((c) => c.type === "type_identifier" || c.type === "identifier");
+        if (typeIdent) {
+          varTypes.set(nameNode.text, typeIdent.text);
+        } else if (valueNode?.type === "new_expression") {
+          const ctor = valueNode.childForFieldName("constructor") ?? valueNode.namedChildren[0];
+          if (ctor?.type === "identifier") {
+            varTypes.set(nameNode.text, ctor.text);
+          }
+        }
+      }
+    } else if (node.type === "required_parameter" || node.type === "optional_parameter") {
+      const pattern = node.childForFieldName("pattern");
+      const typeNode = node.childForFieldName("type");
+      if (pattern?.type === "identifier" && typeNode) {
+        const typeIdent = typeNode.namedChildren.find((c) => c.type === "type_identifier" || c.type === "identifier");
+        if (typeIdent) {
+          varTypes.set(pattern.text, typeIdent.text);
+        }
+      }
+    }
+    for (const child of node.namedChildren) {
+      walk(child);
+    }
+  }
+  walk(root);
+  return varTypes;
 }
 
 function extractReferences(
@@ -357,18 +426,28 @@ function extractReferences(
 ): SymbolReference[] {
   const refs: SymbolReference[] = [];
   const seen = new Set<string>();
+  const varTypes = collectTreeSitterVarTypes(root);
 
   const addRef = (
     sourceSymbol: string,
     targetName: string,
     relationType: SymbolReference["relationType"],
-    line: number
+    line: number,
+    receiverName?: string,
+    receiverType?: string
   ) => {
     if (!targetName || targetName === sourceSymbol) return;
-    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}`;
+    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}|${receiverType ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
-    refs.push({ sourceSymbol, targetName, relationType, line });
+    refs.push({
+      sourceSymbol,
+      targetName,
+      relationType,
+      line,
+      ...(receiverName ? { receiverName } : {}),
+      ...(receiverType ? { receiverType } : {}),
+    });
   };
 
   function visit(node: Parser.SyntaxNode): void {
@@ -378,16 +457,23 @@ function extractReferences(
       const fn = node.childForFieldName("function") ?? node.namedChildren[0];
       if (fn && fn.type !== "import") {
         let targetName: string | null = null;
+        let receiverName: string | undefined;
+        let receiverType: string | undefined;
         if (fn.type === "identifier") {
           targetName = fn.text;
         } else if (fn.type === "member_expression") {
+          const obj = fn.childForFieldName("object");
           const prop = fn.childForFieldName("property");
           if (prop) targetName = prop.text;
+          if (obj?.type === "identifier") {
+            receiverName = obj.text;
+            receiverType = varTypes.get(obj.text);
+          }
         }
         if (targetName && targetName !== "require") {
           const sourceSymbol = findEnclosingSymbolName(line, symbols);
           if (sourceSymbol) {
-            addRef(sourceSymbol, targetName, "CALLS", line);
+            addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
           }
         }
       }
@@ -469,10 +555,13 @@ function extractImports(root: Parser.SyntaxNode): CodeImport[] {
         if (isTypeOnlyStatement(node)) {
           entry.isTypeOnly = true;
         }
-        if (node.type === "import_statement") {
-          const importedNames = extractTreeSitterImportedNames(node);
+        if (node.type === "import_statement" || node.type === "export_statement") {
+          const { importedNames, importAliases } = extractTreeSitterImportedNames(node);
           if (importedNames.length > 0) {
             entry.importedNames = importedNames;
+          }
+          if (Object.keys(importAliases).length > 0) {
+            entry.importAliases = importAliases;
           }
         }
         imports.push(entry);
@@ -696,8 +785,10 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
         }
         if (node.importClause) {
           const importedNames: string[] = [];
+          const importAliases: Record<string, string> = {};
           if (node.importClause.name) {
             importedNames.push(node.importClause.name.text, "default");
+            importAliases[node.importClause.name.text] = "default";
           }
           if (
             node.importClause.namedBindings &&
@@ -705,11 +796,22 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
           ) {
             for (const el of node.importClause.namedBindings.elements) {
               importedNames.push(el.name.text);
-              if (el.propertyName) importedNames.push(el.propertyName.text);
+              if (el.propertyName) {
+                importedNames.push(el.propertyName.text);
+                importAliases[el.name.text] = el.propertyName.text;
+              }
             }
+          } else if (
+            node.importClause.namedBindings &&
+            ts.isNamespaceImport(node.importClause.namedBindings)
+          ) {
+            importedNames.push(node.importClause.namedBindings.name.text);
           }
           if (importedNames.length > 0) {
             entry.importedNames = importedNames;
+          }
+          if (Object.keys(importAliases).length > 0) {
+            entry.importAliases = importAliases;
           }
         }
         imports.push(entry);
@@ -723,6 +825,19 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
         };
         if (node.isTypeOnly) {
           entry.isTypeOnly = true;
+        }
+        if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+          const importedNames: string[] = [];
+          const importAliases: Record<string, string> = {};
+          for (const el of node.exportClause.elements) {
+            importedNames.push(el.name.text);
+            if (el.propertyName) {
+              importedNames.push(el.propertyName.text);
+              importAliases[el.name.text] = el.propertyName.text;
+            }
+          }
+          if (importedNames.length > 0) entry.importedNames = importedNames;
+          if (Object.keys(importAliases).length > 0) entry.importAliases = importAliases;
         }
         imports.push(entry);
       }
@@ -757,32 +872,62 @@ function extractTsReferences(
   const refs: SymbolReference[] = [];
   const seen = new Set<string>();
 
+  const varTypes = new Map<string, string>();
+  function collectTsVarTypes(n: ts.Node): void {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
+      if (n.type && ts.isTypeReferenceNode(n.type) && ts.isIdentifier(n.type.typeName)) {
+        varTypes.set(n.name.text, n.type.typeName.text);
+      } else if (n.initializer && ts.isNewExpression(n.initializer) && ts.isIdentifier(n.initializer.expression)) {
+        varTypes.set(n.name.text, n.initializer.expression.text);
+      }
+    } else if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.type && ts.isTypeReferenceNode(n.type) && ts.isIdentifier(n.type.typeName)) {
+      varTypes.set(n.name.text, n.type.typeName.text);
+    }
+    ts.forEachChild(n, collectTsVarTypes);
+  }
+  collectTsVarTypes(sourceFile);
+
   const addRef = (
     sourceSymbol: string,
     targetName: string,
     relationType: SymbolReference["relationType"],
-    line: number
+    line: number,
+    receiverName?: string,
+    receiverType?: string
   ) => {
     if (!targetName || targetName === sourceSymbol) return;
-    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}`;
+    const key = `${sourceSymbol}|${targetName}|${relationType}|${line}|${receiverType ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
-    refs.push({ sourceSymbol, targetName, relationType, line });
+    refs.push({
+      sourceSymbol,
+      targetName,
+      relationType,
+      line,
+      ...(receiverName ? { receiverName } : {}),
+      ...(receiverType ? { receiverType } : {}),
+    });
   };
 
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
       const line = getTsLineRange(sourceFile, node).startLine;
       let targetName: string | null = null;
+      let receiverName: string | undefined;
+      let receiverType: string | undefined;
       if (ts.isIdentifier(node.expression)) {
         targetName = node.expression.text;
       } else if (ts.isPropertyAccessExpression(node.expression)) {
         targetName = node.expression.name.text;
+        if (ts.isIdentifier(node.expression.expression)) {
+          receiverName = node.expression.expression.text;
+          receiverType = varTypes.get(receiverName);
+        }
       }
       if (targetName && targetName !== "require") {
         const sourceSymbol = findEnclosingSymbolName(line, symbols);
         if (sourceSymbol) {
-          addRef(sourceSymbol, targetName, "CALLS", line);
+          addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
         }
       }
     } else if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node)) {

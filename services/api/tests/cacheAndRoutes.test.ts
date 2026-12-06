@@ -555,4 +555,93 @@ describe('AnalysisStore LRU Eviction & Route Cache Behavior', () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('resolves aliased imports, barrel re-exports, wildcard re-exports, and obj.method() in CALLS edges (COR-02)', async () => {
+    const os = await import('node:os');
+    const { getOrAnalyzeRepository } = await import('../src/services/repositoryAnalyzer.js');
+    const { resolveSymbolEdgesForGraph } = await import('../src/routes/graph.js');
+    const tmpDir = await mkdtemp(path.join(os.default.tmpdir(), 'repograph-cor02-'));
+
+    try {
+      await writeFile(
+        path.join(tmpDir, 'target.ts'),
+        [
+          'export function realFn() { return 1; }',
+          'export function starFn() { return 2; }',
+          'export class Worker {',
+          '  work() { return 3; }',
+          '}',
+        ].join('\n')
+      );
+      await writeFile(
+        path.join(tmpDir, 'barrel.ts'),
+        [
+          "export { realFn, realFn as renamedBarrelFn } from './target';",
+          "export * from './target';",
+        ].join('\n')
+      );
+      await writeFile(
+        path.join(tmpDir, 'callerDirect.ts'),
+        [
+          "import { realFn, starFn, Worker } from './target';",
+          'export function runDirect() {',
+          '  const w = new Worker();',
+          '  return realFn() + starFn() + w.work();',
+          '}',
+        ].join('\n')
+      );
+      await writeFile(
+        path.join(tmpDir, 'callerAliasedAndBarreled.ts'),
+        [
+          "import { realFn as aliasedFn } from './target';",
+          "import { renamedBarrelFn, starFn as barreledStar } from './barrel';",
+          "import { Worker as AliasedWorker } from './target';",
+          'export function runAliased() {',
+          '  const w = new AliasedWorker();',
+          '  return aliasedFn() + renamedBarrelFn() + barreledStar() + w.work();',
+          '}',
+        ].join('\n')
+      );
+
+      snapshotStore.clear();
+      const analysis = await getOrAnalyzeRepository(tmpDir, 'cor02-repo');
+      const symbolsByFileAndName = new Map<
+        string,
+        Map<string, { id: string; filePath: string; name: string; kind: 'function' | 'class' | 'interface' | 'type' | 'variable'; isExported: boolean }>
+      >();
+      for (const file of analysis.files) {
+        const symMap = new Map();
+        for (const sym of file.symbols) {
+          symMap.set(sym.name, {
+            id: `sym:${file.path}:${sym.name}:${sym.kind}:${sym.startLine}`,
+            filePath: file.path,
+            name: sym.name,
+            kind: sym.kind,
+            isExported: Boolean(sym.isExported),
+          });
+        }
+        symbolsByFileAndName.set(file.path, symMap);
+      }
+
+      const callEdges = resolveSymbolEdgesForGraph(analysis.files, symbolsByFileAndName).filter(
+        (e) => e.relationType === 'CALLS'
+      );
+      const directTargets = new Set(
+        callEdges
+          .filter((e) => e.sourceId.includes('callerDirect.ts:runDirect'))
+          .map((e) => e.targetId.split(':').slice(1, 3).join(':'))
+      );
+      const aliasedTargets = new Set(
+        callEdges
+          .filter((e) => e.sourceId.includes('callerAliasedAndBarreled.ts:runAliased'))
+          .map((e) => e.targetId.split(':').slice(1, 3).join(':'))
+      );
+
+      assert.deepEqual(directTargets, new Set(['target.ts:realFn', 'target.ts:starFn', 'target.ts:Worker.work']));
+      assert.deepEqual(aliasedTargets, directTargets);
+    } finally {
+      snapshotStore.clear();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
