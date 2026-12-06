@@ -49,6 +49,7 @@ export function buildCytoscapeElements(
 
     mix(node.id);
     mix(node.path);
+    mix(node.language);
     mix(String(symbolCount));
 
     nodes[i] = {
@@ -73,6 +74,8 @@ export function buildCytoscapeElements(
     mix(id);
     mix(edge.source);
     mix(edge.target);
+    mix(edge.importSource);
+    mix(String(edge.startLine));
     mix(relationType);
     mix(resolutionMethod);
 
@@ -97,4 +100,32 @@ export function buildCytoscapeElements(
     signature,
     fileByPath,
   };
+}
+
+/**
+ * Exact structural comparison for two built Cytoscape element arrays so
+ * hash collisions can never suppress a needed Cytoscape update.
+ */
+export function areBuiltElementsEqual(
+  a: cytoscape.ElementDefinition[],
+  b: cytoscape.ElementDefinition[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const da = a[i].data as Record<string, unknown>;
+    const db = b[i].data as Record<string, unknown>;
+    if (
+      da.id !== db.id ||
+      da.fullPath !== db.fullPath ||
+      da.symbolCount !== db.symbolCount ||
+      da.source !== db.source ||
+      da.target !== db.target ||
+      da.relationType !== db.relationType ||
+      da.resolutionMethod !== db.resolutionMethod
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

@@ -519,3 +519,21 @@ test('SEC-02: API host defaults to 127.0.0.1 and is configurable via HOST', () =
   const customCfg = parseAndValidateConfig({ HOST: '0.0.0.0' });
   assert.equal(customCfg.config.host, '0.0.0.0');
 });
+
+test('GET /api/health exposes serverless mode flag', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/health`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { status: string; serverless?: boolean };
+    assert.equal(body.status, 'ok');
+    assert.equal(typeof body.serverless, 'boolean');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

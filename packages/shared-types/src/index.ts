@@ -313,6 +313,7 @@ export interface ApiHealth {
   service: string;
   uptimeSeconds: number;
   timestamp: string;
+  serverless?: boolean;
 }
 
 export interface CodeSymbol {

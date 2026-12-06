@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AnalyzedFile, DependencyGraph } from '@repograph/shared-types';
-import { buildCytoscapeElements } from '../src/utils/graphElements.js';
+import { areBuiltElementsEqual, buildCytoscapeElements } from '../src/utils/graphElements.js';
 
 function makeGraph(nodeCount: number): { graph: DependencyGraph; files: AnalyzedFile[] } {
   const nodes = Array.from({ length: nodeCount }, (_, i) => ({
@@ -70,5 +70,7 @@ describe('PERF-04: buildCytoscapeElements', () => {
     const b = buildCytoscapeElements(modified.graph, modified.files);
 
     assert.notEqual(a.signature, b.signature);
+    assert.equal(areBuiltElementsEqual(a.elements, b.elements), false);
+    assert.equal(areBuiltElementsEqual(a.elements, buildCytoscapeElements(first.graph, first.files).elements), true);
   });
 });
