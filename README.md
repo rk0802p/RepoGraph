@@ -208,6 +208,7 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 
 ### Operational Model (v0.1.0)
 - **Default Execution Mode**: RepoGraph operates in high-performance **Direct-on-Disk & In-Memory Mode**. File scanning, Tree-sitter AST extraction, import resolution, and BFS change-impact traversals execute via fast native bindings in the Node API service without requiring an external database to run.
+- **Reverse Proxy (`TRUST_PROXY`)**: Defaults to `false` locally and `1` on serverless platforms (e.g. Vercel). Set `TRUST_PROXY=1` in `.env` when deploying behind nginx, Caddy, or a cloud load balancer so rate-limiting uses `X-Forwarded-For` safely.
 - **Enterprise Infrastructure (Blueprint)**: The included PostgreSQL 16 + `pgvector` migration (`0001_initial_schema.sql`) and Redis container services provide the persistence and queueing blueprint for multi-tenant repositories, persistent vector embeddings, and background worker offloading.
 
 ---

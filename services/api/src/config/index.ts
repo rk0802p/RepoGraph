@@ -206,8 +206,11 @@ export function parseAndValidateConfig(
 
   const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
   const rawTrustProxy = rawEnv.TRUST_PROXY?.trim();
-  const trustProxy: boolean | number | string =
-    !rawTrustProxy || rawTrustProxy.toLowerCase() === 'false' || rawTrustProxy === '0'
+  const trustProxy: boolean | number | string = !rawTrustProxy
+    ? isServerless
+      ? 1
+      : false
+    : rawTrustProxy.toLowerCase() === 'false' || rawTrustProxy === '0'
       ? false
       : rawTrustProxy.toLowerCase() === 'true'
         ? true

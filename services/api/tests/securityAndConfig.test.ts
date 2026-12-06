@@ -216,6 +216,8 @@ test('enforces gzip compression, security headers, configurable trust proxy, and
 
   const defaultCfg = parseAndValidateConfig({ NODE_ENV: 'test' });
   assert.equal(defaultCfg.config.trustProxy, false);
+  const vercelCfg = parseAndValidateConfig({ NODE_ENV: 'test', VERCEL: '1' });
+  assert.equal(vercelCfg.config.trustProxy, 1);
   const proxyCfg = parseAndValidateConfig({ NODE_ENV: 'test', TRUST_PROXY: '1' });
   assert.equal(proxyCfg.config.trustProxy, 1);
 
