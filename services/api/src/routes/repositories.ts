@@ -28,6 +28,12 @@ const cloneLimiter = createRateLimiter({
   keyPrefix: 'repo-clone',
 });
 
+const readLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'repo-read',
+});
+
 // Storage for dynamically registered repositories
 const registeredRepositories: Map<string, Repository> = new Map([
   [
@@ -170,7 +176,7 @@ repositoriesRouter.post('/', (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/scan (Disk Scanner)
-repositoriesRouter.post('/scan', async (req: Request, res: Response) => {
+repositoriesRouter.post('/scan', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepository(req.body?.path);
 
@@ -394,7 +400,7 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
 });
 
 // POST /api/repositories/:id/index
-repositoriesRouter.post('/:id/index', async (req: Request, res: Response) => {
+repositoriesRouter.post('/:id/index', analyzeLimiter, async (req: Request, res: Response) => {
   try {
     const repoId = req.params.id as string;
     const repo = registeredRepositories.get(repoId);
@@ -491,7 +497,7 @@ const BLOCKED_FILE_PATTERNS = [
 ];
 
 // GET /api/repositories/:id/file?path=... (Safe Source File Viewer)
-repositoriesRouter.get('/:id/file', async (req: Request, res: Response) => {
+repositoriesRouter.get('/:id/file', readLimiter, async (req: Request, res: Response) => {
   try {
     const repoId = req.params.id as string;
     const requestedPath = req.query.path;

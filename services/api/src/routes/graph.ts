@@ -8,11 +8,18 @@ import {
 } from '@repograph/shared-types';
 import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
+import { createRateLimiter } from '../middleware/rateLimiter.js';
 
 export const graphRouter = Router();
 
+const graphLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'graph',
+});
+
 // GET /api/repositories/:id/graph
-graphRouter.get('/:id/graph', async (req: Request, res: Response) => {
+graphRouter.get('/:id/graph', graphLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepositoryByParam(req.params.id as string);
 

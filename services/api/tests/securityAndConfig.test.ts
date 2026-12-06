@@ -208,3 +208,51 @@ test('GET /:id/file blocks traversal, .git/config, .env, and Windows ADS names w
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('enforces gzip compression, security headers, configurable trust proxy, and rate limiting (SEC-03)', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { createRateLimiter } = await import('../src/middleware/rateLimiter.js');
+
+  const defaultCfg = parseAndValidateConfig({ NODE_ENV: 'test' });
+  assert.equal(defaultCfg.config.trustProxy, false);
+  const proxyCfg = parseAndValidateConfig({ NODE_ENV: 'test', TRUST_PROXY: '1' });
+  assert.equal(proxyCfg.config.trustProxy, 1);
+
+  const app = createApp();
+  assert.equal(app.get('trust proxy'), false);
+
+  const expressMod = await import('express');
+  const rlApp = expressMod.default();
+  const testLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2, keyPrefix: 'sec03', enabled: true });
+  rlApp.get('/_test_rl', testLimiter, (_req, res) => res.json({ ok: true }));
+
+  const server = http.createServer(app);
+  const rlServer = http.createServer(rlApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => rlServer.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  const rlAddress = rlServer.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const rlBaseUrl = `http://127.0.0.1:${rlAddress.port}`;
+
+  try {
+    const analyzeRes = await fetch(`${baseUrl}/api/repositories/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept-Encoding': 'gzip' },
+      body: JSON.stringify({ path: '.' }),
+    });
+    assert.equal(analyzeRes.status, 200);
+    assert.equal(analyzeRes.headers.get('content-encoding'), 'gzip');
+    assert.equal(analyzeRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(analyzeRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(analyzeRes.headers.get('x-powered-by'), null);
+
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 200);
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 200);
+    assert.equal((await fetch(`${rlBaseUrl}/_test_rl`)).status, 429);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => rlServer.close(() => resolve()));
+  }
+});

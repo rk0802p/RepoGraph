@@ -6,11 +6,18 @@ import type {
 import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
 import { ensureSearchIndex, searchIndex } from '../services/searchIndex.js';
+import { createRateLimiter } from '../middleware/rateLimiter.js';
 
 export const searchRouter = Router();
 
+const searchLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'search',
+});
+
 // GET /api/repositories/:id/search?q=...&mode=...
-searchRouter.get('/:id/search', async (req: Request, res: Response) => {
+searchRouter.get('/:id/search', searchLimiter, async (req: Request, res: Response) => {
   const startTime = Date.now();
   try {
     const resolved = await resolveRepositoryByParam(req.params.id as string);

@@ -320,7 +320,7 @@ analysisRouter.get('/:id/impact-reports', async (req: Request, res: Response) =>
  * GET /api/repositories/:id/diagnostics
  * Returns circular dependency cycles, orphan/dead modules, and hub centrality metrics.
  */
-analysisRouter.get('/:id/diagnostics', async (req: Request, res: Response) => {
+analysisRouter.get('/:id/diagnostics', analysisLimiter, async (req: Request, res: Response) => {
   try {
     const resolved = await resolveRepositoryByParam(req.params.id as string);
     if ('error' in resolved) {

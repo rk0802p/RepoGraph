@@ -1,5 +1,6 @@
 import express, { Express } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import { config } from './config/index.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -21,8 +22,16 @@ function resolveCorsOrigin(corsOrigin: string): boolean | string | string[] {
 
 export function createApp(): Express {
   const app = express();
+  app.set('trust proxy', config.trustProxy);
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+  });
 
   // Basic Middleware
+  app.use(compression() as unknown as express.RequestHandler);
   app.use(cors({ origin: resolveCorsOrigin(config.corsOrigin) }));
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));

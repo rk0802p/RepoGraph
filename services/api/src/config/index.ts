@@ -17,6 +17,7 @@ export interface AppConfig {
   port: number;
   nodeEnv: SupportedEnvironment;
   isServerless: boolean;
+  trustProxy: boolean | number | string;
   corsOrigin: string;
   databaseUrl: string;
   redisUrl: string;
@@ -204,11 +205,21 @@ export function parseAndValidateConfig(
   }
 
   const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
+  const rawTrustProxy = rawEnv.TRUST_PROXY?.trim();
+  const trustProxy: boolean | number | string =
+    !rawTrustProxy || rawTrustProxy.toLowerCase() === 'false' || rawTrustProxy === '0'
+      ? false
+      : rawTrustProxy.toLowerCase() === 'true'
+        ? true
+        : /^\d+$/.test(rawTrustProxy)
+          ? Number(rawTrustProxy)
+          : rawTrustProxy;
 
   const parsedConfig: AppConfig = {
     port,
     nodeEnv,
     isServerless,
+    trustProxy,
     corsOrigin,
     databaseUrl,
     redisUrl,
