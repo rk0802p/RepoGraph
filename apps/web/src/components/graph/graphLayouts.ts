@@ -155,6 +155,7 @@ export function runLayoutWithSafeFit(
 
 let sharedLayoutWorker: Worker | null = null;
 let nextWorkerReqId = 1;
+const latestLayoutReqByCy = new WeakMap<Core, number>();
 
 /**
  * Offloads layout calculation to a Web Worker when available, falling back to
@@ -174,6 +175,8 @@ export function runLayoutOffMainThread(
   const padding = options.padding ?? 40;
   const minReadableZoom = options.minReadableZoom ?? DEFAULT_MIN_READABLE_ZOOM;
   let cancelled = false;
+  const requestId = nextWorkerReqId++;
+  latestLayoutReqByCy.set(cy, requestId);
 
   if (cy.destroyed() || elements.length === 0) {
     options.onProgress?.(false);
@@ -192,7 +195,6 @@ export function runLayoutOffMainThread(
   }
 
   options.onProgress?.(true);
-  const requestId = nextWorkerReqId++;
 
   try {
     if (!sharedLayoutWorker) {
@@ -211,14 +213,14 @@ export function runLayoutOffMainThread(
       if (event.data.requestId !== requestId) return;
       worker.removeEventListener("message", handleMessage);
       worker.removeEventListener("error", handleError);
-      if (cancelled || cy.destroyed()) return;
+      if (cancelled || cy.destroyed() || latestLayoutReqByCy.get(cy) !== requestId) return;
 
       const positions = event.data.positions;
       const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
       if (canPerf) performance.mark("repograph:layout-apply:start");
       cy.layout({
         name: "preset",
-        positions: (node: cytoscape.NodeSingular) => positions[node.id()] ?? { x: 0, y: 0 },
+        positions: (node: cytoscape.NodeSingular) => positions[node.id()] ?? node.position(),
         animate: false,
         fit: false,
       } as unknown as LayoutOptions).run();
@@ -238,7 +240,7 @@ export function runLayoutOffMainThread(
     const handleError = () => {
       worker.removeEventListener("message", handleMessage);
       worker.removeEventListener("error", handleError);
-      if (cancelled || cy.destroyed()) return;
+      if (cancelled || cy.destroyed() || latestLayoutReqByCy.get(cy) !== requestId) return;
       runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
       options.onProgress?.(false);
     };
@@ -251,7 +253,9 @@ export function runLayoutOffMainThread(
       cancelled = true;
       worker.removeEventListener("message", handleMessage);
       worker.removeEventListener("error", handleError);
-      options.onProgress?.(false);
+      if (latestLayoutReqByCy.get(cy) === requestId) {
+        options.onProgress?.(false);
+      }
     };
   } catch {
     runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
@@ -427,6 +431,9 @@ export function applyIncrementalFolderChange(
     if (!nextExpanded.has(k)) removed.push(k);
   }
   if (added.length === 0 && removed.length === 0) return undefined;
+
+  // Invalidate any in-flight full-graph layout request for this cy instance
+  latestLayoutReqByCy.set(cy, nextWorkerReqId++);
 
   const desiredIds = new Set<string>();
   for (const el of desiredElements) {

@@ -150,13 +150,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       container,
       elements: currentElements,
       style: getGraphStyles(theme, { largeGraph: isLargeGraph }),
-      minZoom: 0.15,
+      minZoom: 0.01,
       maxZoom: 3.5,
       wheelSensitivity: 0.25,
       selectionType: "single",
-      hideEdgesOnViewport: isLargeGraph,
-      textureOnViewport: isLargeGraph,
-      pixelRatio: isLargeGraph ? 1 : Math.min(dpr, 2),
+      hideEdgesOnViewport: false,
+      textureOnViewport: false,
+      pixelRatio: Math.min(dpr, 2),
     });
     if (canPerf) {
       performance.mark("repograph:cy-init:end");
@@ -470,7 +470,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       }
     }
 
-    animateFitWithSafeZoom(cy, cy.elements(), 40, 0.75, 300);
+    animateFitWithSafeZoom(cy, cy.elements(), 40, 0, 300);
   }
 
   function handleZoomIn() {
