@@ -39,7 +39,6 @@ const IGNORED_DIRECTORIES = new Set([
   "coverage",
   ".venv",
   "__pycache__",
-  "audit",
 ]);
 
 export interface ScanOptions {
