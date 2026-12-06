@@ -14,6 +14,7 @@ import {
 import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
+import { buildCytoscapeElements } from "../../utils/graphElements";
 import {
   animateFitWithSafeZoom,
   runLayoutWithSafeFit,
@@ -84,58 +85,27 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   }, [fitTrigger]);
 
-  function getFileBaseName(path: string) {
-    return path.split("/").pop() ?? path;
-  }
+  // Pre-calculate elements for Cytoscape in O(N + E) via Map lookup
+  const { elements, signature: elementsSignature, fileByPath } = useMemo(
+    () => buildCytoscapeElements(graphData, files),
+    [graphData, files]
+  );
+  const elementsRef = useRef(elements);
+  elementsRef.current = elements;
+  const fileByPathRef = useRef(fileByPath);
+  fileByPathRef.current = fileByPath;
 
-  // Pre-calculate elements for Cytoscape
-  const elements = useMemo<cytoscape.ElementDefinition[]>(() => {
-    if (!graphData || graphData.nodes.length === 0) return [];
-
-    const nodes: cytoscape.ElementDefinition[] = graphData.nodes.map((node) => {
-      const fileObj = files.find((f) => f.path === node.path);
-      const symbolCount = fileObj?.symbols.length ?? 0;
-      const baseName = getFileBaseName(node.path);
-
-      return {
-        data: {
-          id: node.id,
-          label: baseName,
-          fullPath: node.path,
-          language: node.language,
-          extension: node.extension,
-          symbolCount,
-        },
-      };
-    });
-
-    const edges: cytoscape.ElementDefinition[] = graphData.edges.map((edge, idx) => ({
-      data: {
-        id: edge.id || `edge-${idx}`,
-        source: edge.source,
-        target: edge.target,
-        importSource: edge.importSource,
-        startLine: edge.startLine,
-        relationType: edge.relationType || "IMPORTS",
-        resolutionMethod: edge.resolutionMethod || "ast_relative",
-        confidence: edge.confidence || "observed",
-      },
-      classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
-    }));
-
-    return [...nodes, ...edges];
-  }, [graphData, files]);
-
-  // Initialize Cytoscape (separated from layout execution)
+  // Initialize Cytoscape only when the structural elementsSignature changes
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || elements.length === 0) return;
+    const currentElements = elementsRef.current;
+    if (!container || !elementsSignature || currentElements.length === 0) return;
 
     cyRef.current?.destroy();
 
     const cy = cytoscape({
       container,
-      elements,
+      elements: currentElements,
       style: getGraphStyles(theme),
       minZoom: 0.15,
       maxZoom: 3.5,
@@ -160,10 +130,10 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Node selection
+    // Node selection (O(1) Map lookup)
     cy.on("tap", "node", (evt) => {
       const fullPath = evt.target.data("fullPath") as string;
-      const file = filesRef.current.find((f) => f.path === fullPath);
+      const file = fileByPathRef.current.get(fullPath) ?? filesRef.current.find((f) => f.path === fullPath);
       onSelectFileRef.current(file ?? null);
     });
 
@@ -190,7 +160,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         }
       }
     };
-  }, [elements]);
+  }, [elementsSignature]);
 
   // Run layout when layoutName changes without destroying Cytoscape instance
   const isFirstLayoutEffect = useRef(true);
