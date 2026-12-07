@@ -263,6 +263,17 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
           {/* TAB 1: OVERVIEW */}
           {activeTab === "overview" && (
             <div className="drawer-grid">
+              {analysis.limitations && analysis.limitations.length > 0 && (
+                <div className="drawer-card span-2">
+                  <span className="drawer-card-label">ANALYSIS LIMITATIONS</span>
+                  <ul style={{ margin: "6px 0 0 16px", padding: 0, fontSize: "12px", lineHeight: 1.5 }}>
+                    {analysis.limitations.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {/* Language Distribution */}
               <div className="drawer-card">
                 <span className="drawer-card-label">LANGUAGE DISTRIBUTION</span>

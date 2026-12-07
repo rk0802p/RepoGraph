@@ -12,7 +12,7 @@ import type {
 export type { AnalyzedFile, AnalysisSummary, RepositoryAnalysis };
 
 import {
-  scanRepository,
+  scanRepositoryDetailed,
   type SourceFile,
 } from "./repositoryScanner.js";
 import {
@@ -41,6 +41,7 @@ export interface AnalyzeOptions {
   branch?: string;
   parserTimeoutSec?: number;
   preScannedFiles?: SourceFile[];
+  skippedSymlinks?: number;
 }
 
 const READ_CONCURRENCY = 32;
@@ -107,15 +108,25 @@ async function runAnalyzeRepository(
   options: AnalyzeOptions,
   fingerprint: { commitSha: string; branch: string }
 ): Promise<RepositoryAnalysis> {
-  const scannedFiles = options.preScannedFiles ?? (await scanRepository(rootDirectory));
+  const scanResult = options.preScannedFiles
+    ? { files: options.preScannedFiles, skippedSymlinks: 0 }
+    : await scanRepositoryDetailed(rootDirectory);
+  const scannedFiles = scanResult.files;
+  const totalSkippedSymlinks = (options.skippedSymlinks ?? 0) + scanResult.skippedSymlinks;
   const isServerless = Boolean(process.env.VERCEL);
   const truncated = isServerless && scannedFiles.length > SERVERLESS_MAX_FILES;
   const sourceFiles = truncated ? scannedFiles.slice(0, SERVERLESS_MAX_FILES) : scannedFiles;
-  const limitations = truncated
-    ? [
-        `Serverless file limit reached: analyzed ${SERVERLESS_MAX_FILES} of ${scannedFiles.length} discovered files.`,
-      ]
-    : [];
+  const limitations: string[] = [];
+  if (truncated) {
+    limitations.push(
+      `Serverless file limit reached: analyzed ${SERVERLESS_MAX_FILES} of ${scannedFiles.length} discovered files.`
+    );
+  }
+  if (totalSkippedSymlinks > 0) {
+    limitations.push(
+      `Skipped ${totalSkippedSymlinks} unsafe or broken symlink(s) during repository scan.`
+    );
+  }
 
   const parserTimeoutSec = options.parserTimeoutSec ?? config.limits.parserTimeoutSec;
   const deadlineMs = Date.now() + parserTimeoutSec * 1000;
@@ -279,7 +290,8 @@ async function runAnalyzeRepository(
     files,
     graph,
     summary,
-    ...(truncated ? { truncated: true, limitations } : {}),
+    ...(truncated ? { truncated: true } : {}),
+    ...(limitations.length > 0 ? { limitations } : {}),
   };
 }
 
@@ -430,6 +442,7 @@ export async function getOrAnalyzeRepository(
 
   let effectiveFingerprint = fingerprint.commitSha;
   let preScannedFiles = options.preScannedFiles;
+  let scannedSkippedSymlinks = options.skippedSymlinks ?? 0;
 
   if (!effectiveFingerprint || effectiveFingerprint === "HEAD") {
     const resolvedRoot = path.resolve(rootDirectory);
@@ -437,7 +450,11 @@ export async function getOrAnalyzeRepository(
     if (cachedDirEntry && (await isWarmDirCacheValid(cachedDirEntry))) {
       effectiveFingerprint = cachedDirEntry.fingerprint;
     } else {
-      preScannedFiles = preScannedFiles ?? (await scanRepository(rootDirectory));
+      if (!preScannedFiles) {
+        const detailed = await scanRepositoryDetailed(rootDirectory);
+        preScannedFiles = detailed.files;
+        scannedSkippedSymlinks += detailed.skippedSymlinks;
+      }
       const computed = await computeStatFingerprint(rootDirectory, preScannedFiles);
       effectiveFingerprint = computed.fingerprint;
       if (localWarmDirCache.size >= MAX_WARM_DIR_CACHE) {
@@ -460,6 +477,7 @@ export async function getOrAnalyzeRepository(
       files: cached.files,
       graph: cached.graph,
       summary: cached.summary,
+      ...(cached.limitations.length > 0 ? { limitations: cached.limitations } : {}),
     };
   }
 
@@ -468,5 +486,6 @@ export async function getOrAnalyzeRepository(
     commitSha: effectiveFingerprint,
     branch: fingerprint.branch,
     preScannedFiles,
+    skippedSymlinks: scannedSkippedSymlinks,
   });
 }

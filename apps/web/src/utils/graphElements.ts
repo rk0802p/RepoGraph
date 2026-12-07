@@ -5,6 +5,12 @@ export const FOLDER_GROUPING_THRESHOLD = 500;
 export const DEFAULT_MAX_CLUSTER_SIZE = 150;
 export const DEFAULT_MAX_CLUSTER_DEPTH = 6;
 
+export interface ClusterMembership {
+  folderNodes: Map<string, Array<{ id: string; path: string; language: string; extension: string }>>;
+  nodeIdToFolder: Map<string, string>;
+  pathToFolder: Map<string, string>;
+}
+
 export interface BuiltGraphElements {
   elements: cytoscape.ElementDefinition[];
   signature: string;
@@ -12,6 +18,7 @@ export interface BuiltGraphElements {
   isGrouped: boolean;
   folderCount: number;
   visibleNodeCount: number;
+  clusterMembership: ClusterMembership | null;
 }
 
 export interface BuildGraphElementsOptions {
@@ -85,6 +92,33 @@ export function groupNodesByAdaptiveFolders<T extends { path: string }>(
 }
 
 /**
+ * Builds the adaptive folder cluster membership maps once so element building,
+ * impact summarization, and future auto-expand helpers share exact ownership.
+ */
+export function buildClusterMembership<
+  T extends { id: string; path: string; language: string; extension: string },
+>(
+  nodes: T[],
+  maxClusterSize: number = DEFAULT_MAX_CLUSTER_SIZE,
+  maxDepth: number = DEFAULT_MAX_CLUSTER_DEPTH
+): {
+  folderNodes: Map<string, T[]>;
+  nodeIdToFolder: Map<string, string>;
+  pathToFolder: Map<string, string>;
+} {
+  const folderNodes = groupNodesByAdaptiveFolders(nodes, maxClusterSize, maxDepth);
+  const nodeIdToFolder = new Map<string, string>();
+  const pathToFolder = new Map<string, string>();
+  for (const [folderKey, members] of folderNodes.entries()) {
+    for (const node of members) {
+      nodeIdToFolder.set(node.id, folderKey);
+      pathToFolder.set(node.path, folderKey);
+    }
+  }
+  return { folderNodes, nodeIdToFolder, pathToFolder };
+}
+
+/**
  * Builds Cytoscape node/edge definitions in O(N + E) using a Map lookup.
  * When `graphData.nodes.length > groupingThreshold` (default 500), collapses
  * folders by default and expands only folders in `expandedFolders`.
@@ -107,6 +141,7 @@ export function buildCytoscapeElements(
       isGrouped: false,
       folderCount: 0,
       visibleNodeCount: 0,
+      clusterMembership: null,
     };
   }
 
@@ -188,21 +223,17 @@ export function buildCytoscapeElements(
       isGrouped: false,
       folderCount: 0,
       visibleNodeCount: nodes.length,
+      clusterMembership: null,
     };
   }
 
   // Grouped mode (> 500 nodes): adaptive folder clustering, collapsed by default
-  const folderNodes = groupNodesByAdaptiveFolders(
+  const clusterMembership = buildClusterMembership(
     graphData.nodes,
     options.maxClusterSize ?? DEFAULT_MAX_CLUSTER_SIZE,
     options.maxClusterDepth ?? DEFAULT_MAX_CLUSTER_DEPTH
   );
-  const nodeIdToFolder = new Map<string, string>();
-  for (const [folderKey, members] of folderNodes.entries()) {
-    for (const node of members) {
-      nodeIdToFolder.set(node.id, folderKey);
-    }
-  }
+  const { folderNodes, nodeIdToFolder } = clusterMembership;
 
   const elements: cytoscape.ElementDefinition[] = [];
   let visibleNodeCount = 0;
@@ -347,6 +378,7 @@ export function buildCytoscapeElements(
     isGrouped: true,
     folderCount: folderNodes.size,
     visibleNodeCount,
+    clusterMembership,
   };
 }
 

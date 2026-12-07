@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config/index.js";
 import { loadRootIgnoreMatcher, parseIgnoreFile, type IgnoreMatcher } from "./ignoreMatcher.js";
@@ -47,13 +47,26 @@ export interface ScanOptions {
   maxFileSizeBytes?: number;
 }
 
-export async function scanRepository(
+export interface ScanRepositoryResult {
+  files: SourceFile[];
+  skippedSymlinks: number;
+}
+
+function isInsideRealRoot(realRoot: string, targetPath: string): boolean {
+  const rel = path.relative(realRoot, targetPath);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export async function scanRepositoryDetailed(
   rootDirectory: string,
   options: ScanOptions = {}
-): Promise<SourceFile[]> {
+): Promise<ScanRepositoryResult> {
   const root = path.resolve(rootDirectory);
+  const realRoot = await realpath(root).catch(() => root);
   const results: SourceFile[] = [];
   const ignoreMatcher = await loadRootIgnoreMatcher(root);
+  const visitedRealDirs = new Set<string>([realRoot]);
+  let skippedSymlinks = 0;
 
   const maxFiles = options.maxFiles ?? config.limits.maxFiles;
   const maxDepth = options.maxDepth ?? config.limits.maxDepth;
@@ -88,12 +101,33 @@ export async function scanRepository(
         break;
       }
 
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-
       const absolutePath = path.join(currentDirectory, entry.name);
       const relPosixPath = path.relative(root, absolutePath).split(path.sep).join("/");
+
+      if (entry.isSymbolicLink()) {
+        try {
+          const linkStat = await lstat(absolutePath);
+          if (linkStat.isSymbolicLink()) {
+            const targetReal = await realpath(absolutePath);
+            if (!isInsideRealRoot(realRoot, targetReal) || visitedRealDirs.has(targetReal)) {
+              skippedSymlinks += 1;
+              continue;
+            }
+            const targetStat = await stat(targetReal);
+            if (targetStat.isDirectory()) {
+              // Never traverse symlinked directories
+              skippedSymlinks += 1;
+              continue;
+            }
+          }
+        } catch {
+          // Broken/dangling symlink
+          skippedSymlinks += 1;
+          continue;
+        }
+        // Safe in-repo file symlink: skip without duplicating target
+        continue;
+      }
 
       if (entry.isDirectory()) {
         if (
@@ -103,6 +137,12 @@ export async function scanRepository(
           continue;
         }
 
+        const dirReal = await realpath(absolutePath).catch(() => absolutePath);
+        if (visitedRealDirs.has(dirReal)) {
+          skippedSymlinks += 1;
+          continue;
+        }
+        visitedRealDirs.add(dirReal);
         await walk(absolutePath, depth + 1, activeMatcher);
         continue;
       }
@@ -141,5 +181,16 @@ export async function scanRepository(
 
   await walk(root, 0, ignoreMatcher);
 
-  return results.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    files: results.sort((a, b) => a.path.localeCompare(b.path)),
+    skippedSymlinks,
+  };
+}
+
+export async function scanRepository(
+  rootDirectory: string,
+  options: ScanOptions = {}
+): Promise<SourceFile[]> {
+  const { files } = await scanRepositoryDetailed(rootDirectory, options);
+  return files;
 }

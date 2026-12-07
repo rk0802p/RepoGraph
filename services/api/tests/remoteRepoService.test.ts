@@ -234,27 +234,22 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.ok(Array.isArray(impactBody.findings) && impactBody.findings.length >= 1);
   });
 
-  it('rejects tarballs with symlinks or path traversal and cleans up temp directory', async () => {
+  it('skips tarballs symlinks safely while still rejecting path traversal with 400', async () => {
     const validated = validateGitHubRepoUrl('https://github.com/example/unsafe-tar');
     const expectedDir = path.join(CLONE_CACHE_ROOT, validated.hash);
 
-    await assert.rejects(
-      async () => {
-        await cloneRemoteRepository('https://github.com/example/unsafe-tar', {
-          fetchFn: async () =>
-            createTarGzResponse([
-              { name: 'example-unsafe-tar-111/good.ts', content: 'export const x = 1;' },
-              { name: 'example-unsafe-tar-111/evil-link', type: 'symlink', linkname: '/etc/passwd' },
-            ]),
-        });
-      },
-      (err: unknown) => {
-        assert.ok(err instanceof RemoteRepoError);
-        assert.equal(err.statusCode, 400);
-        return true;
-      }
-    );
-    assert.equal(existsSync(expectedDir), false);
+    const cloned = await cloneRemoteRepository('https://github.com/example/unsafe-tar', {
+      fetchFn: async () =>
+        createTarGzResponse([
+          { name: 'example-unsafe-tar-111/good.ts', content: 'export const x = 1;' },
+          { name: 'example-unsafe-tar-111/evil-link', type: 'symlink', linkname: '/etc/passwd' },
+        ]),
+    });
+    assert.equal(cloned.fileCount, 1);
+    assert.equal(cloned.skippedSymlinks, 1);
+    assert.equal(existsSync(path.join(cloned.targetDir, 'evil-link')), false);
+    assert.equal(existsSync(path.join(cloned.targetDir, 'good.ts')), true);
+    await rm(expectedDir, { recursive: true, force: true });
 
     await assert.rejects(
       async () => {

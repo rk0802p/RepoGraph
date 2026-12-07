@@ -48,6 +48,7 @@ export interface CachedCloneEntry {
   targetDir: string;
   fileCount: number;
   totalBytes: number;
+  skippedSymlinks?: number;
   createdAt: number;
   lastAccessedAt: number;
 }
@@ -299,9 +300,10 @@ async function extractTarballStream(
   repoName: string,
   maxBytes: number,
   maxFiles: number
-): Promise<{ fileCount: number; totalBytes: number }> {
+): Promise<{ fileCount: number; totalBytes: number; skippedSymlinks: number }> {
   let fileCount = 0;
   let totalBytes = 0;
+  let skippedSymlinks = 0;
 
   const extract = tar.extract();
   const gunzip = createGunzip();
@@ -322,10 +324,9 @@ async function extractTarballStream(
       (async () => {
         if (header.type === 'symlink' || header.type === 'link') {
           stream.resume();
-          throw new RemoteRepoError(
-            `Repository "${repoName}" contains disallowed symlink or hardlink entry "${header.name}".`,
-            400
-          );
+          skippedSymlinks += 1;
+          next();
+          return;
         }
 
         const rawName = header.name;
@@ -435,7 +436,7 @@ async function extractTarballStream(
     nodeReadable.pipe(gunzip).pipe(extract);
   });
 
-  return { fileCount, totalBytes };
+  return { fileCount, totalBytes, skippedSymlinks };
 }
 
 /**
@@ -498,6 +499,7 @@ export async function cloneRemoteRepository(
 
     let fileCount = 0;
     let totalBytes = 0;
+    let skippedSymlinks = 0;
 
     try {
       let currentUrl = tarballUrl;
@@ -601,6 +603,7 @@ export async function cloneRemoteRepository(
       );
       fileCount = stats.fileCount;
       totalBytes = stats.totalBytes;
+      skippedSymlinks = stats.skippedSymlinks;
     } catch (err: unknown) {
       await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
 
@@ -631,6 +634,7 @@ export async function cloneRemoteRepository(
       targetDir,
       fileCount,
       totalBytes,
+      skippedSymlinks,
       createdAt: now,
       lastAccessedAt: now,
     };

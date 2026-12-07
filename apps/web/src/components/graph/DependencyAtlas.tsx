@@ -25,6 +25,10 @@ import {
   groupNodesByAdaptiveFolders,
 } from "../../utils/graphElements";
 import {
+  applyImpactHighlightsToCy,
+  selectImpactedClustersToExpand,
+} from "../../utils/clusterImpact";
+import {
   animateFitWithSafeZoom,
   applyIncrementalFolderChange,
   runLayoutOffMainThread,
@@ -127,6 +131,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     fileByPath,
     isGrouped,
     folderCount,
+    clusterMembership,
   } = useMemo(() => {
     const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
     if (canPerf) performance.mark("repograph:build-elements:start");
@@ -147,6 +152,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   fileByPathRef.current = fileByPath;
 
   const isLargeGraph = (graphData?.nodes.length ?? 0) > FOLDER_GROUPING_THRESHOLD;
+  const expandImpactedPlan = useMemo(
+    () =>
+      isGrouped && impactReport
+        ? selectImpactedClustersToExpand(clusterMembership, impactReport, expandedFolders)
+        : null,
+    [isGrouped, impactReport, clusterMembership, expandedFolders]
+  );
   const prevExpandedRef = useRef<Set<string>>(new Set());
   const activeGraphRef = useRef<DependencyGraph | null>(null);
 
@@ -372,55 +384,15 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     );
 
     // Case 1: Impact Report Active
-    if (impactReport) {
-      allNodes.addClass("dimmed");
-      allEdges.addClass("dimmed");
-
-      const changedNode = cy.getElementById(impactReport.changedFile);
-      if (changedNode.length > 0) {
-        changedNode.removeClass("dimmed").addClass("impact-changed");
-      }
-
-      for (const impacted of impactReport.impactedFiles) {
-        const node = cy.getElementById(impacted.path);
-        if (node.length > 0) {
-          node.removeClass("dimmed");
-          if (impacted.relationship === "direct") {
-            node.addClass("impact-direct");
-          } else {
-            node.addClass("impact-transitive");
-          }
-        }
-      }
-
-      const pathEdgeKeys = new Set<string>();
-      for (const item of impactReport.impactedFiles) {
-        const chain = item.dependencyChain;
-        for (let i = 0; i < chain.length - 1; i++) {
-          const dep = chain[i];
-          const importer = chain[i + 1];
-          if (dep && importer) {
-            pathEdgeKeys.add(`${importer}\u0000${dep}`);
-            pathEdgeKeys.add(`${dep}\u0000${importer}`);
-          }
-        }
-      }
-
-      allEdges.forEach((edge) => {
-        const key = `${edge.data("source")}\u0000${edge.data("target")}`;
-        if (pathEdgeKeys.has(key)) {
-          edge.removeClass("dimmed").addClass("impact-path");
-        }
-      });
-
-      // If user also has a file selected while viewing impact, overlay selection ring without removing impact colors!
-      if (selectedFile) {
-        const selectedNode = cy.getElementById(selectedFile.path);
-        if (selectedNode.length > 0) {
-          selectedNode.addClass("selected");
-        }
-      }
-
+    if (
+      applyImpactHighlightsToCy(
+        cy,
+        impactReport,
+        clusterMembership,
+        expandedFolders,
+        selectedFile?.path
+      )
+    ) {
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
       if (impactCluster.length > 0) {
         animateFitWithSafeZoom(cy, impactCluster, 85, 0.75, 400);
@@ -453,7 +425,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         animateFitWithSafeZoom(cy, cluster, 85, 0.75, 350);
       }
     }
-  }, [impactReport, selectedFile]);
+  }, [impactReport, selectedFile, clusterMembership, expandedFolders, elementsSignature]);
 
   // Handle Global Search Focus
   const activeSearch = globalSearchQuery.trim();
@@ -701,6 +673,32 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                 >
                   <span>Expand all</span>
                 </button>
+                {expandImpactedPlan && expandImpactedPlan.totalCollapsedCount > 0 && (
+                  <button
+                    type="button"
+                    className="action-pill-btn"
+                    onClick={() => {
+                      setExpandedFolders((prev) => {
+                        const next = new Set(prev);
+                        for (const key of expandImpactedPlan.folderKeys) {
+                          next.add(key);
+                        }
+                        return next;
+                      });
+                    }}
+                    title={
+                      expandImpactedPlan.capped
+                        ? `Expand top ${expandImpactedPlan.folderKeys.length} of ${expandImpactedPlan.totalCollapsedCount} impacted folders (capped at 300 nodes / 15 clusters)`
+                        : `Expand ${expandImpactedPlan.folderKeys.length} impacted folder(s)`
+                    }
+                  >
+                    <span>
+                      {expandImpactedPlan.capped
+                        ? `Expand top impacted (${expandImpactedPlan.folderKeys.length})`
+                        : `Expand impacted (${expandImpactedPlan.folderKeys.length})`}
+                    </span>
+                  </button>
+                )}
               </>
             )}
 
