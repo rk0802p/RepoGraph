@@ -273,7 +273,8 @@ export async function resolveRepositoryByParam(
  * Strict workspace containment ensures paths cannot escape the allowed workspace boundaries.
  */
 export async function resolveRepository(
-  repositoryPath: unknown
+  repositoryPath: unknown,
+  options?: { isServerless?: boolean }
 ): Promise<RepositoryResolution> {
   if (
     typeof repositoryPath !== 'string' ||
@@ -326,6 +327,12 @@ export async function resolveRepository(
       rawPath.toLowerCase() === monorepoBase;
 
     if (isCurrentRepoAlias) {
+      if (options?.isServerless ?? config.isServerless) {
+        return {
+          error: 'Local sample repository "RepoGraph" is unavailable in serverless mode. Clone a public GitHub repository URL instead.',
+          status: 400,
+        };
+      }
       const rootDir = allowedRoots[0];
       const fingerprint = await getRepositoryFingerprint(rootDir);
       const workspacePackages = await discoverWorkspacePackages(rootDir);

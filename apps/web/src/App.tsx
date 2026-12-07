@@ -20,7 +20,10 @@ import {
 import { TopBar } from "./components/layout/TopBar";
 import { AboutModal } from "./components/layout/AboutModal";
 import { RepositoryExplorer } from "./components/explorer/RepositoryExplorer";
-import { DependencyAtlas } from "./components/graph/DependencyAtlas";
+import {
+  DependencyAtlas,
+  shouldAutoAnalyzeInitialRepo,
+} from "./components/graph/DependencyAtlas";
 import { InspectorPanel } from "./components/inspector/InspectorPanel";
 import { AnalysisDrawer } from "./components/drawer/AnalysisDrawer";
 import { CommandPalette } from "./components/palette/CommandPalette";
@@ -135,6 +138,12 @@ export function App() {
         if (!cancelled) {
           setHealth(res);
           setApiError(null);
+          if (shouldAutoAnalyzeInitialRepo(res.serverless)) {
+            void performAnalysis("RepoGraph");
+          } else {
+            setRepositoryPath("");
+            setActiveRepoId("");
+          }
         }
       })
       .catch((err: unknown) => {
@@ -145,7 +154,7 @@ export function App() {
 
     listRepositories()
       .then((res) => {
-        if (!cancelled && res.repositories.length > 0) {
+        if (!cancelled) {
           setAvailableRepos(res.repositories);
         }
       })
@@ -195,10 +204,7 @@ export function App() {
     }
   }
 
-  // Trigger initial repository analysis on mount
-  useEffect(() => {
-    performAnalysis(repositoryPath);
-  }, []);
+  // Initial repository analysis is triggered once health check confirms non-serverless mode
 
   // Handle repository selection
   function handleSelectRepo(repoName: string) {
@@ -439,6 +445,7 @@ export function App() {
           impactedPaths={impactedPathsSet}
           changedFilePath={impactReport?.changedFile ?? null}
           collapsed={!isSidebarOpen}
+          isServerless={Boolean(health?.serverless)}
         />
 
         {/* Center Panel: Dependency Atlas Canvas */}
@@ -451,6 +458,8 @@ export function App() {
           impactReport={impactReport}
           onClearImpact={clearImpactState}
           loading={loading}
+          isServerless={Boolean(health?.serverless)}
+          onCloneGitHubRepo={handleCloneGitHubRepo}
           activeLayout={activeLayout}
           onLayoutChange={setActiveLayout}
           fitTrigger={fitTrigger}

@@ -11,7 +11,12 @@ import {
   Download,
   FileImage,
 } from "lucide-react";
-import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
+import {
+  validateGitHubUrlClient,
+  type AnalyzedFile,
+  type ChangeImpactReport,
+  type DependencyGraph,
+} from "../../api";
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
@@ -23,7 +28,6 @@ import {
   animateFitWithSafeZoom,
   applyIncrementalFolderChange,
   runLayoutOffMainThread,
-  runLayoutWithSafeFit,
   type GraphLayoutName,
 } from "./graphLayouts";
 
@@ -45,6 +49,14 @@ interface DependencyAtlasProps {
   theme?: GraphTheme;
   exportPngTrigger?: number;
   exportSvgTrigger?: number;
+  isServerless?: boolean;
+  onCloneGitHubRepo?: (url: string) => Promise<void> | void;
+}
+
+export const SAMPLE_PUBLIC_GITHUB_REPO = "https://github.com/pmndrs/zustand";
+
+export function shouldAutoAnalyzeInitialRepo(serverless?: boolean): boolean {
+  return !serverless;
 }
 
 export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
@@ -63,7 +75,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   theme = "light",
   exportPngTrigger,
   exportSvgTrigger,
+  isServerless = false,
+  onCloneGitHubRepo,
 }) => {
+  const [serverlessUrl, setServerlessUrl] = useState("");
+  const [serverlessUrlError, setServerlessUrlError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const filesRef = useRef(files);
@@ -493,8 +509,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleResetLayout() {
     const cy = cyRef.current;
-    if (!cy || cy.destroyed()) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
+    if (!cy || cy.destroyed() || cy.elements().length === 0) return;
+    runLayoutOffMainThread(cy, elementsRef.current, layoutName, {
+      padding: 40,
+      minReadableZoom: 0.75,
+      onProgress: setIsLayoutRunning,
+    });
   }
 
   function handleExportPng() {
@@ -742,10 +762,72 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
             <div className="empty-compass-icon">
               <Compass size={36} strokeWidth={1.5} />
             </div>
-            <h2 className="empty-title">Understand your codebase. Visually.</h2>
-            <p className="empty-description">
-              Select a repository or enter a directory path, then click <strong>Analyze</strong> to explore AST symbols, dependencies, and change impact.
-            </p>
+            {isServerless ? (
+              <>
+                <h2 className="empty-title">Analyze a public GitHub repository.</h2>
+                <p className="empty-description">
+                  Enter any public GitHub repository URL to clone and explore its AST symbols, dependencies, and change impact.
+                </p>
+                {onCloneGitHubRepo && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const validationError = validateGitHubUrlClient(serverlessUrl);
+                      if (validationError) {
+                        setServerlessUrlError(validationError);
+                        return;
+                      }
+                      setServerlessUrlError(null);
+                      void onCloneGitHubRepo(serverlessUrl.trim());
+                    }}
+                    className="empty-serverless-form"
+                  >
+                    <div className="empty-serverless-row">
+                      <input
+                        type="url"
+                        value={serverlessUrl}
+                        onChange={(e) => {
+                          setServerlessUrl(e.target.value);
+                          if (serverlessUrlError) setServerlessUrlError(null);
+                        }}
+                        placeholder="https://github.com/owner/repo"
+                        className="target-input font-mono"
+                        aria-label="Public GitHub repository URL"
+                      />
+                      <button
+                        type="submit"
+                        className="target-submit-btn"
+                        disabled={!serverlessUrl.trim()}
+                      >
+                        Clone &amp; Analyze
+                      </button>
+                    </div>
+                    <div className="empty-serverless-sample">
+                      <button
+                        type="button"
+                        className="filter-chip font-mono"
+                        onClick={() => {
+                          setServerlessUrl(SAMPLE_PUBLIC_GITHUB_REPO);
+                          setServerlessUrlError(null);
+                        }}
+                      >
+                        Quick-fill sample: pmndrs/zustand
+                      </button>
+                    </div>
+                    {serverlessUrlError && (
+                      <div className="target-error-banner font-mono">{serverlessUrlError}</div>
+                    )}
+                  </form>
+                )}
+              </>
+            ) : (
+              <>
+                <h2 className="empty-title">Understand your codebase. Visually.</h2>
+                <p className="empty-description">
+                  Select a repository or enter a directory path, then click <strong>Analyze</strong> to explore AST symbols, dependencies, and change impact.
+                </p>
+              </>
+            )}
           </div>
         )}
 
