@@ -1526,6 +1526,18 @@
   color: var(--color-accent);
 }
 
+.layout-fallback-notice {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-app);
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
 .clear-impact-btn {
   display: inline-flex;
   align-items: center;

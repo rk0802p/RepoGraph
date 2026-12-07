@@ -51,6 +51,7 @@ interface DependencyAtlasProps {
   exportSvgTrigger?: number;
   isServerless?: boolean;
   onCloneGitHubRepo?: (url: string) => Promise<void> | void;
+  initialDagreFallback?: boolean;
 }
 
 export const SAMPLE_PUBLIC_GITHUB_REPO = "https://github.com/pmndrs/zustand";
@@ -77,6 +78,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   exportSvgTrigger,
   isServerless = false,
   onCloneGitHubRepo,
+  initialDagreFallback = false,
 }) => {
   const [serverlessUrl, setServerlessUrl] = useState("");
   const [serverlessUrlError, setServerlessUrlError] = useState<string | null>(null);
@@ -94,12 +96,14 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   const [zoomLevel, setZoomLevel] = useState(75);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
+  const [usedDagreFallback, setUsedDagreFallback] = useState(initialDagreFallback);
   const [pendingExpandAllCount, setPendingExpandAllCount] = useState<number | null>(null);
 
   // Reset folder expansion when the underlying repository graph changes
   useEffect(() => {
     setExpandedFolders(new Set());
     setPendingExpandAllCount(null);
+    setUsedDagreFallback(false);
   }, [graphData]);
 
   // Sync external activeLayout if provided
@@ -229,14 +233,18 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     // Run layout off the main thread (with safe fallback on recursion/worker errors)
+    const activeAlgo = layoutNameRef.current || initialLayoutRef.current;
     const cancelLayout = runLayoutOffMainThread(
       cy,
       currentElements,
-      layoutNameRef.current || initialLayoutRef.current,
+      activeAlgo,
       {
         padding: 40,
         minReadableZoom: 0.75,
         onProgress: setIsLayoutRunning,
+        onFallback: ({ usedFallback }) => {
+          setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
+        },
       }
     );
 
@@ -270,16 +278,20 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
     prevExpandedRef.current = new Set(expandedFolders);
 
+    const activeAlgo = layoutNameRef.current || initialLayoutRef.current;
     return applyIncrementalFolderChange(
       cy,
       elementsRef.current,
       prev,
       expandedFolders,
-      layoutNameRef.current || initialLayoutRef.current,
+      activeAlgo,
       {
         padding: 40,
         minReadableZoom: 0.75,
         onProgress: setIsLayoutRunning,
+        onFallback: ({ usedFallback }) => {
+          setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
+        },
       }
     );
   }, [expandedFolders, elementsSignature]);
@@ -297,6 +309,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       padding: 40,
       minReadableZoom: 0.75,
       onProgress: setIsLayoutRunning,
+      onFallback: ({ usedFallback }) => {
+        setUsedDagreFallback(layoutName === "dagre" && usedFallback);
+      },
     });
   }, [layoutName]);
 
@@ -514,6 +529,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       padding: 40,
       minReadableZoom: 0.75,
       onProgress: setIsLayoutRunning,
+      onFallback: ({ usedFallback }) => {
+        setUsedDagreFallback(layoutName === "dagre" && usedFallback);
+      },
     });
   }
 
@@ -609,11 +627,25 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                 className="layout-select font-sans"
                 title="Change graph layout algorithm"
               >
-                <option value="dagre">Hierarchical (Dagre)</option>
+                <option value="dagre">
+                  {usedDagreFallback && layoutName === "dagre"
+                    ? "concentric (dagre fallback)"
+                    : "Hierarchical (Dagre)"}
+                </option>
                 <option value="concentric">Concentric (Degree)</option>
                 <option value="cose">Force-directed (COSE)</option>
               </select>
             </div>
+
+            {usedDagreFallback && layoutName === "dagre" && (
+              <span
+                className="layout-fallback-notice font-mono"
+                role="status"
+                title="Dagre cannot lay out compound folder nodes and fell back to concentric"
+              >
+                concentric (dagre fallback)
+              </span>
+            )}
 
             {/* Clear Impact button */}
             {impactReport && (
@@ -893,7 +925,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         <div className="footer-left">
           <span>{repositoryName}</span>
           <span className="footer-sep">/</span>
-          <span>{layoutName}</span>
+          <span>
+            {usedDagreFallback && layoutName === "dagre"
+              ? "concentric (dagre fallback)"
+              : layoutName}
+          </span>
           {graphData && (
             <>
               <span className="footer-sep">/</span>

@@ -175,6 +175,7 @@ export function runLayoutOffMainThread(
     padding?: number;
     minReadableZoom?: number;
     onProgress?: (running: boolean) => void;
+    onFallback?: (info: { usedFallback: boolean; fallbackReason?: string }) => void;
   } = {}
 ): () => void {
   const padding = options.padding ?? 40;
@@ -192,7 +193,8 @@ export function runLayoutOffMainThread(
 
   if (typeof Worker === "undefined") {
     options.onProgress?.(true);
-    runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    const { usedFallback } = runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    options.onFallback?.({ usedFallback });
     options.onProgress?.(false);
     return () => {
       cancelled = true;
@@ -213,6 +215,8 @@ export function runLayoutOffMainThread(
       event: MessageEvent<{
         requestId: number;
         positions: Record<string, { x: number; y: number }>;
+        usedFallback?: boolean;
+        fallbackReason?: string;
       }>
     ) => {
       if (event.data.requestId !== requestId) return;
@@ -239,6 +243,10 @@ export function runLayoutOffMainThread(
           "repograph:layout-apply:end"
         );
       }
+      options.onFallback?.({
+        usedFallback: Boolean(event.data.usedFallback),
+        fallbackReason: event.data.fallbackReason,
+      });
       options.onProgress?.(false);
     };
 
@@ -246,7 +254,8 @@ export function runLayoutOffMainThread(
       worker.removeEventListener("message", handleMessage);
       worker.removeEventListener("error", handleError);
       if (cancelled || cy.destroyed() || latestLayoutReqByCy.get(cy) !== requestId) return;
-      runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+      const { usedFallback } = runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+      options.onFallback?.({ usedFallback });
       options.onProgress?.(false);
     };
 
@@ -263,7 +272,8 @@ export function runLayoutOffMainThread(
       }
     };
   } catch {
-    runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    const { usedFallback } = runLayoutWithSafeFit(cy, layoutName, padding, minReadableZoom);
+    options.onFallback?.({ usedFallback });
     options.onProgress?.(false);
     return () => {
       cancelled = true;
@@ -375,6 +385,8 @@ export function runClusterLayoutOffMainThread(
       event: MessageEvent<{
         requestId: number;
         positions: Record<string, { x: number; y: number }>;
+        usedFallback?: boolean;
+        fallbackReason?: string;
       }>
     ) => {
       if (event.data.requestId !== requestId) return;
@@ -423,6 +435,7 @@ export function applyIncrementalFolderChange(
     padding?: number;
     minReadableZoom?: number;
     onProgress?: (running: boolean) => void;
+    onFallback?: (info: { usedFallback: boolean; fallbackReason?: string }) => void;
   } = {}
 ): (() => void) | undefined {
   if (cy.destroyed()) return undefined;
@@ -584,5 +597,6 @@ export function applyIncrementalFolderChange(
     padding: options.padding ?? 40,
     minReadableZoom: options.minReadableZoom ?? DEFAULT_MIN_READABLE_ZOOM,
     onProgress: options.onProgress,
+    onFallback: options.onFallback,
   });
 }
