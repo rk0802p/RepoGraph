@@ -10,6 +10,7 @@ import {
 } from '../src/utils/graphElements.js';
 import {
   applyIncrementalFolderChange,
+  getLayoutConfig,
   runLayoutOffMainThread,
   runLayoutWithSafeFit,
 } from '../src/components/graph/graphLayouts.js';
@@ -499,5 +500,18 @@ describe('Incremental folder expand/collapse', () => {
     } finally {
       cy.destroy();
     }
+  });
+
+  it('scopes concentric minNodeSpacing and nodeDimensionsIncludeLabels by largeGraph', () => {
+    const smallDefault = getLayoutConfig('concentric') as Record<string, unknown>;
+    const smallExplicit = getLayoutConfig('concentric', { largeGraph: false }) as Record<string, unknown>;
+    const large = getLayoutConfig('concentric', { largeGraph: true }) as Record<string, unknown>;
+
+    assert.equal(smallDefault.nodeDimensionsIncludeLabels, true);
+    assert.equal(smallExplicit.nodeDimensionsIncludeLabels, true);
+    assert.equal(smallDefault.minNodeSpacing, undefined);
+    assert.equal(smallExplicit.minNodeSpacing, undefined);
+    assert.equal(large.nodeDimensionsIncludeLabels, false);
+    assert.equal(large.minNodeSpacing, 15);
   });
 });

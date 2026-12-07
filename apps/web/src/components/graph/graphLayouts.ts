@@ -33,7 +33,7 @@ export function getLayoutConfig(
         name: "concentric" as const,
         concentric: (node: cytoscape.NodeSingular) => node.degree(),
         levelWidth: () => 2,
-        minNodeSpacing: largeGraph ? 15 : 95,
+        ...(largeGraph ? { minNodeSpacing: 15 } : {}),
         padding: 40,
         nodeDimensionsIncludeLabels: !largeGraph,
         animate: true,
