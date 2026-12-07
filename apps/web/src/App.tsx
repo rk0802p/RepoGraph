@@ -297,6 +297,12 @@ export function App() {
     }
   }
 
+  // Analysis Limitations Banner state (reset when a new analysis loads)
+  const [limitationsDismissed, setLimitationsDismissed] = useState(false);
+  useEffect(() => {
+    setLimitationsDismissed(false);
+  }, [analysis?.scanId]);
+
   // Set of all impacted paths for fast lookups
   const impactedPathsSet = useMemo(() => {
     if (!impactReport) return new Set<string>();
@@ -426,6 +432,34 @@ export function App() {
           <span>
             Serverless Demo Mode: ephemeral cache, 2,000-file analysis cap, and public GitHub repositories only.
           </span>
+        </div>
+      )}
+
+      {analysis?.limitations && analysis.limitations.length > 0 && !limitationsDismissed && (
+        <div
+          role="status"
+          className="analysis-limitations-banner"
+          style={{
+            padding: "6px 14px",
+            fontSize: "12px",
+            background: "rgba(245, 158, 11, 0.12)",
+            borderBottom: "1px solid rgba(245, 158, 11, 0.35)",
+            color: "inherit",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px",
+          }}
+        >
+          <span>{analysis.limitations.join(" • ")}</span>
+          <button
+            type="button"
+            className="action-pill-btn"
+            onClick={() => setLimitationsDismissed(true)}
+            aria-label="Dismiss analysis limitations notice"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
