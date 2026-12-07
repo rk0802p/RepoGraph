@@ -20,16 +20,17 @@ export interface LayoutWorkerResponse {
 self.onmessage = (event: MessageEvent<LayoutWorkerRequest>) => {
   const { requestId, elements, layoutName } = event.data;
   const cy = cytoscape({ headless: true, elements });
+  const largeGraph = cy.nodes().length > 500;
   let usedFallback = false;
   let fallbackReason: string | undefined;
 
   try {
-    const cfg = { ...getLayoutConfig(layoutName), animate: false };
+    const cfg = { ...getLayoutConfig(layoutName, { largeGraph }), animate: false };
     cy.layout(cfg).run();
   } catch (err) {
     usedFallback = true;
     fallbackReason = err instanceof Error ? err.message : String(err);
-    cy.layout({ ...getLayoutConfig("concentric"), animate: false } as unknown as cytoscape.LayoutOptions).run();
+    cy.layout({ ...getLayoutConfig("concentric", { largeGraph }), animate: false } as unknown as cytoscape.LayoutOptions).run();
   }
 
   const positions: Record<string, { x: number; y: number }> = {};

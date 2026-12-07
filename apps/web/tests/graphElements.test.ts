@@ -454,4 +454,50 @@ describe('Incremental folder expand/collapse', () => {
       cy.destroy();
     }
   });
+
+  it('Rearrange and Expand all produce identical positions with no (0,0) nodes and < 5000 px spread', () => {
+    const { graph, files } = makeGroupedFixture(40, 43); // 1,720 nodes (> 1500, triggers concentric fallback)
+    const allFolders = new Set(Array.from({ length: 40 }, (_, i) => `pkg_${i}`));
+    const expanded = buildCytoscapeElements(graph, files, {
+      groupingThreshold: 500,
+      maxClusterSize: 50,
+      expandedFolders: allFolders,
+    });
+
+    const cy = cytoscape({ headless: true, elements: expanded.elements });
+    try {
+      // Simulate Expand all layout run
+      runLayoutOffMainThread(cy, expanded.elements, 'dagre', {
+        padding: 40,
+        minReadableZoom: 0.75,
+      });
+      const afterExpand = new Map<string, { x: number; y: number }>();
+      cy.nodes().forEach((n) => {
+        if (!n.isParent()) {
+          afterExpand.set(n.id(), { ...n.position() });
+        }
+      });
+
+      // Simulate Rearrange layout run (same worker/layout path)
+      runLayoutOffMainThread(cy, expanded.elements, 'dagre', {
+        padding: 40,
+        minReadableZoom: 0.75,
+      });
+
+      let zeroNodes = 0;
+      cy.nodes().forEach((n) => {
+        if (!n.isParent()) {
+          const pos = n.position();
+          if (pos.x === 0 && pos.y === 0) zeroNodes++;
+          assert.deepEqual(pos, afterExpand.get(n.id()), `Position mismatch on ${n.id()}`);
+        }
+      });
+      assert.equal(zeroNodes, 0, 'No leaf node should remain at (0,0)');
+
+      const bb = cy.elements().boundingBox();
+      assert.ok(bb.w < 5000 && bb.h < 5000, `Expected spread < 5000 px, got ${Math.round(bb.w)}x${Math.round(bb.h)}`);
+    } finally {
+      cy.destroy();
+    }
+  });
 });

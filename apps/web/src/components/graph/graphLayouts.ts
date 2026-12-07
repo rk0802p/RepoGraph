@@ -6,7 +6,11 @@ export type ClusterLayoutName = GraphLayoutName | "grid";
 /**
  * Returns Cytoscape layout options for the requested algorithm.
  */
-export function getLayoutConfig(name: ClusterLayoutName): LayoutOptions {
+export function getLayoutConfig(
+  name: ClusterLayoutName,
+  options: { largeGraph?: boolean } = {}
+): LayoutOptions {
+  const largeGraph = Boolean(options.largeGraph);
   switch (name) {
     case "dagre":
       return {
@@ -29,8 +33,9 @@ export function getLayoutConfig(name: ClusterLayoutName): LayoutOptions {
         name: "concentric" as const,
         concentric: (node: cytoscape.NodeSingular) => node.degree(),
         levelWidth: () => 2,
+        minNodeSpacing: largeGraph ? 15 : 95,
         padding: 40,
-        nodeDimensionsIncludeLabels: true,
+        nodeDimensionsIncludeLabels: !largeGraph,
         animate: true,
         animationDuration: 300,
       };
@@ -130,7 +135,7 @@ export function runLayoutWithSafeFit(
   if (cy.destroyed()) return { usedFallback: false };
 
   const runAlgo = (algo: GraphLayoutName) => {
-    const baseCfg = getLayoutConfig(algo);
+    const baseCfg = getLayoutConfig(algo, { largeGraph: cy.nodes().length > 500 });
     const cfg = !cy.container()
       ? ({ ...baseCfg, animate: false } as unknown as LayoutOptions)
       : baseCfg;
