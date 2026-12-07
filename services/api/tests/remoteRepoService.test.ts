@@ -190,8 +190,8 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
       },
     });
 
-    assert.equal(capturedUrl, 'https://api.github.com/repos/example/sample-lib/tarball');
-    assert.equal(capturedAccept, 'application/vnd.github+json');
+    assert.equal(capturedUrl, 'https://codeload.github.com/example/sample-lib/tar.gz/HEAD');
+    assert.equal(capturedAccept, 'application/gzip, application/octet-stream');
     assert.ok(existsSync(entry.targetDir));
     assert.ok(existsSync(path.join(entry.targetDir, CLONE_META_FILENAME)));
 
@@ -350,5 +350,73 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     // Force TTL eviction with ttlMs = -1
     await evictStaleClones(-1, 10);
     assert.equal(existsSync(entry.targetDir), false);
+  });
+
+  it('uses codeload.github.com for unauthenticated clones and handles 404, 403, 429, and disallowed redirects', async () => {
+    const requestedUrls: string[] = [];
+    const entry = await cloneRemoteRepository('https://github.com/example/codeload-ok', {
+      fetchFn: async (input) => {
+        requestedUrls.push(String(input));
+        return createTarGzResponse([
+          { name: 'example-codeload-ok-111/src/index.ts', content: 'export const ok = true;' },
+        ]);
+      },
+    });
+    assert.equal(requestedUrls[0], 'https://codeload.github.com/example/codeload-ok/tar.gz/HEAD');
+    assert.equal(entry.fileCount, 1);
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/missing-repo', {
+          fetchFn: async () => new Response('Not Found', { status: 404 }),
+        }),
+      (err: unknown) => err instanceof RemoteRepoError && err.statusCode === 404
+    );
+
+    const resetEpoch = Math.floor(Date.now() / 1000) + 120;
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/rate-403', {
+          fetchFn: async () =>
+            new Response('Forbidden', {
+              status: 403,
+              headers: { 'x-ratelimit-reset': String(resetEpoch) },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 502 &&
+        /Rate limit resets in ~\d+s\./.test(err.message)
+    );
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/rate-429', {
+          fetchFn: async () =>
+            new Response('Too Many Requests', {
+              status: 429,
+              headers: { 'retry-after': '45' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 429 &&
+        /Retry after 45s\./.test(err.message)
+    );
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/bad-redirect', {
+          fetchFn: async () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: 'https://evil.example/archive.tar.gz' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 403 &&
+        /disallowed host "evil\.example"/i.test(err.message)
+    );
   });
 });

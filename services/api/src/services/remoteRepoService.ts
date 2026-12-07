@@ -482,25 +482,71 @@ export async function cloneRemoteRepository(
     await rm(targetDir, { recursive: true, force: true });
     await mkdir(targetDir, { recursive: true });
 
-    const tarballUrl = `https://api.github.com/repos/${encodeURIComponent(validated.owner)}/${encodeURIComponent(validated.repo)}/tarball`;
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
+    const githubToken = allowPrivateToken ? process.env.GITHUB_TOKEN?.trim() : undefined;
+    const tarballUrl = githubToken
+      ? `https://api.github.com/repos/${encodeURIComponent(validated.owner)}/${encodeURIComponent(validated.repo)}/tarball`
+      : `https://codeload.github.com/${encodeURIComponent(validated.owner)}/${encodeURIComponent(validated.repo)}/tar.gz/HEAD`;
+    const baseHeaders: Record<string, string> = {
+      Accept: githubToken ? 'application/vnd.github+json' : 'application/gzip, application/octet-stream',
       'User-Agent': 'RepoGraph/1.0',
     };
-    const githubToken = allowPrivateToken ? process.env.GITHUB_TOKEN?.trim() : undefined;
-    if (githubToken) {
-      headers.Authorization = `Bearer ${githubToken}`;
-    }
+
+    const allowedRedirectHosts = new Set(['github.com', 'codeload.github.com']);
+    const maxRedirects = 5;
 
     let fileCount = 0;
     let totalBytes = 0;
 
     try {
-      const response = await runFetch(tarballUrl, {
-        headers,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(CLONE_TIMEOUT_MS),
-      });
+      let currentUrl = tarballUrl;
+      let response: Response | null = null;
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        const reqHeaders: Record<string, string> = { ...baseHeaders };
+        if (githubToken && new URL(currentUrl).hostname.toLowerCase() === 'api.github.com') {
+          reqHeaders.Authorization = `Bearer ${githubToken}`;
+        }
+        response = await runFetch(currentUrl, {
+          headers: reqHeaders,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(CLONE_TIMEOUT_MS),
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          if (!location) {
+            throw new RemoteRepoError(
+              `GitHub redirect for "${validated.repoName}" was missing a Location header.`,
+              502
+            );
+          }
+          const nextUrl = new URL(location, currentUrl);
+          if (
+            nextUrl.protocol !== 'https:' ||
+            !allowedRedirectHosts.has(nextUrl.hostname.toLowerCase())
+          ) {
+            throw new RemoteRepoError(
+              `Blocked redirect to disallowed host "${nextUrl.hostname}" while fetching "${validated.repoName}".`,
+              403
+            );
+          }
+          if (hop === maxRedirects) {
+            throw new RemoteRepoError(
+              `Too many redirects while fetching "${validated.repoName}".`,
+              502
+            );
+          }
+          currentUrl = nextUrl.toString();
+          continue;
+        }
+        break;
+      }
+
+      if (!response) {
+        throw new RemoteRepoError(
+          `Failed to fetch GitHub repository "${validated.repoName}".`,
+          502
+        );
+      }
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -510,8 +556,23 @@ export async function cloneRemoteRepository(
           );
         }
         if (response.status === 403 || response.status === 429) {
+          const retryAfter = response.headers.get('retry-after')?.trim();
+          const resetHeader = response.headers.get('x-ratelimit-reset')?.trim();
+          let retryHint = '';
+          if (retryAfter) {
+            const sec = Number(retryAfter);
+            retryHint = Number.isFinite(sec) && sec > 0
+              ? ` Retry after ${Math.ceil(sec)}s.`
+              : ` Retry after ${retryAfter}.`;
+          } else if (resetHeader) {
+            const resetEpoch = Number(resetHeader);
+            if (Number.isFinite(resetEpoch) && resetEpoch > 0) {
+              const waitSec = Math.max(1, Math.ceil(resetEpoch - Date.now() / 1000));
+              retryHint = ` Rate limit resets in ~${waitSec}s.`;
+            }
+          }
           throw new RemoteRepoError(
-            `GitHub API rate limit or access denied while fetching "${validated.repoName}".`,
+            `GitHub rate limit or access denied while fetching "${validated.repoName}".${retryHint}`,
             response.status === 429 ? 429 : 502
           );
         }
