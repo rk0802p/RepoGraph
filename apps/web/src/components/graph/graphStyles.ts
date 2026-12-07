@@ -365,6 +365,13 @@ export function getGraphStyles(
       },
     },
     {
+      selector: "node.folder-cluster[displayLabel]",
+      style: {
+        label: "data(displayLabel)",
+        "text-max-width": "154px",
+      },
+    },
+    {
       selector: "node.folder-expanded",
       style: {
         shape: "round-rectangle",
