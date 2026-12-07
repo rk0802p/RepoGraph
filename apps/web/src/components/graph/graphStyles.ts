@@ -138,6 +138,7 @@ export function getGraphStyles(
         "background-color": p.nodeHoverFill,
         "border-color": p.nodeHoverBorder,
         "border-width": 1.5,
+        "min-zoomed-font-size": 0,
       },
     },
 
@@ -184,6 +185,7 @@ export function getGraphStyles(
         "border-width": 2.5,
         color: p.selectedText,
         "font-weight": 600,
+        "min-zoomed-font-size": 0,
         "z-index": 20,
       },
     },

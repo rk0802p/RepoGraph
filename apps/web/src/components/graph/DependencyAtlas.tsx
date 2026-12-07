@@ -11,7 +11,12 @@ import {
   Download,
   FileImage,
 } from "lucide-react";
-import type { AnalyzedFile, ChangeImpactReport, DependencyGraph } from "../../api";
+import {
+  validateGitHubUrlClient,
+  type AnalyzedFile,
+  type ChangeImpactReport,
+  type DependencyGraph,
+} from "../../api";
 import { getGraphStyles, GRAPH_PALETTES, type GraphTheme } from "./graphStyles";
 import { exportGraphToSvg, triggerBlobDownload } from "./graphExport";
 import {
@@ -23,7 +28,6 @@ import {
   animateFitWithSafeZoom,
   applyIncrementalFolderChange,
   runLayoutOffMainThread,
-  runLayoutWithSafeFit,
   type GraphLayoutName,
 } from "./graphLayouts";
 
@@ -45,6 +49,15 @@ interface DependencyAtlasProps {
   theme?: GraphTheme;
   exportPngTrigger?: number;
   exportSvgTrigger?: number;
+  isServerless?: boolean;
+  onCloneGitHubRepo?: (url: string) => Promise<void> | void;
+  initialDagreFallback?: boolean;
+}
+
+export const SAMPLE_PUBLIC_GITHUB_REPO = "https://github.com/pmndrs/zustand";
+
+export function shouldAutoAnalyzeInitialRepo(serverless?: boolean): boolean {
+  return !serverless;
 }
 
 export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
@@ -63,7 +76,12 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   theme = "light",
   exportPngTrigger,
   exportSvgTrigger,
+  isServerless = false,
+  onCloneGitHubRepo,
+  initialDagreFallback = false,
 }) => {
+  const [serverlessUrl, setServerlessUrl] = useState("");
+  const [serverlessUrlError, setServerlessUrlError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const filesRef = useRef(files);
@@ -78,12 +96,14 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   const [zoomLevel, setZoomLevel] = useState(75);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [isLayoutRunning, setIsLayoutRunning] = useState(false);
+  const [usedDagreFallback, setUsedDagreFallback] = useState(initialDagreFallback);
   const [pendingExpandAllCount, setPendingExpandAllCount] = useState<number | null>(null);
 
   // Reset folder expansion when the underlying repository graph changes
   useEffect(() => {
     setExpandedFolders(new Set());
     setPendingExpandAllCount(null);
+    setUsedDagreFallback(false);
   }, [graphData]);
 
   // Sync external activeLayout if provided
@@ -213,14 +233,18 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     });
 
     // Run layout off the main thread (with safe fallback on recursion/worker errors)
+    const activeAlgo = layoutNameRef.current || initialLayoutRef.current;
     const cancelLayout = runLayoutOffMainThread(
       cy,
       currentElements,
-      layoutNameRef.current || initialLayoutRef.current,
+      activeAlgo,
       {
         padding: 40,
         minReadableZoom: 0.75,
         onProgress: setIsLayoutRunning,
+        onFallback: ({ usedFallback }) => {
+          setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
+        },
       }
     );
 
@@ -254,16 +278,20 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
     prevExpandedRef.current = new Set(expandedFolders);
 
+    const activeAlgo = layoutNameRef.current || initialLayoutRef.current;
     return applyIncrementalFolderChange(
       cy,
       elementsRef.current,
       prev,
       expandedFolders,
-      layoutNameRef.current || initialLayoutRef.current,
+      activeAlgo,
       {
         padding: 40,
         minReadableZoom: 0.75,
         onProgress: setIsLayoutRunning,
+        onFallback: ({ usedFallback }) => {
+          setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
+        },
       }
     );
   }, [expandedFolders, elementsSignature]);
@@ -281,6 +309,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       padding: 40,
       minReadableZoom: 0.75,
       onProgress: setIsLayoutRunning,
+      onFallback: ({ usedFallback }) => {
+        setUsedDagreFallback(layoutName === "dagre" && usedFallback);
+      },
     });
   }, [layoutName]);
 
@@ -493,8 +524,15 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
   function handleResetLayout() {
     const cy = cyRef.current;
-    if (!cy || cy.destroyed()) return;
-    runLayoutWithSafeFit(cy, layoutName, 40, 0.75);
+    if (!cy || cy.destroyed() || cy.elements().length === 0) return;
+    runLayoutOffMainThread(cy, elementsRef.current, layoutName, {
+      padding: 40,
+      minReadableZoom: 0.75,
+      onProgress: setIsLayoutRunning,
+      onFallback: ({ usedFallback }) => {
+        setUsedDagreFallback(layoutName === "dagre" && usedFallback);
+      },
+    });
   }
 
   function handleExportPng() {
@@ -589,11 +627,25 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                 className="layout-select font-sans"
                 title="Change graph layout algorithm"
               >
-                <option value="dagre">Hierarchical (Dagre)</option>
+                <option value="dagre">
+                  {usedDagreFallback && layoutName === "dagre"
+                    ? "concentric (dagre fallback)"
+                    : "Hierarchical (Dagre)"}
+                </option>
                 <option value="concentric">Concentric (Degree)</option>
                 <option value="cose">Force-directed (COSE)</option>
               </select>
             </div>
+
+            {usedDagreFallback && layoutName === "dagre" && (
+              <span
+                className="layout-fallback-notice font-mono"
+                role="status"
+                title="Dagre cannot lay out compound folder nodes and fell back to concentric"
+              >
+                concentric (dagre fallback)
+              </span>
+            )}
 
             {/* Clear Impact button */}
             {impactReport && (
@@ -742,10 +794,72 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
             <div className="empty-compass-icon">
               <Compass size={36} strokeWidth={1.5} />
             </div>
-            <h2 className="empty-title">Understand your codebase. Visually.</h2>
-            <p className="empty-description">
-              Select a repository or enter a directory path, then click <strong>Analyze</strong> to explore AST symbols, dependencies, and change impact.
-            </p>
+            {isServerless ? (
+              <>
+                <h2 className="empty-title">Analyze a public GitHub repository.</h2>
+                <p className="empty-description">
+                  Enter any public GitHub repository URL to clone and explore its AST symbols, dependencies, and change impact.
+                </p>
+                {onCloneGitHubRepo && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const validationError = validateGitHubUrlClient(serverlessUrl);
+                      if (validationError) {
+                        setServerlessUrlError(validationError);
+                        return;
+                      }
+                      setServerlessUrlError(null);
+                      void onCloneGitHubRepo(serverlessUrl.trim());
+                    }}
+                    className="empty-serverless-form"
+                  >
+                    <div className="empty-serverless-row">
+                      <input
+                        type="url"
+                        value={serverlessUrl}
+                        onChange={(e) => {
+                          setServerlessUrl(e.target.value);
+                          if (serverlessUrlError) setServerlessUrlError(null);
+                        }}
+                        placeholder="https://github.com/owner/repo"
+                        className="target-input font-mono"
+                        aria-label="Public GitHub repository URL"
+                      />
+                      <button
+                        type="submit"
+                        className="target-submit-btn"
+                        disabled={!serverlessUrl.trim()}
+                      >
+                        Clone &amp; Analyze
+                      </button>
+                    </div>
+                    <div className="empty-serverless-sample">
+                      <button
+                        type="button"
+                        className="filter-chip font-mono"
+                        onClick={() => {
+                          setServerlessUrl(SAMPLE_PUBLIC_GITHUB_REPO);
+                          setServerlessUrlError(null);
+                        }}
+                      >
+                        Quick-fill sample: pmndrs/zustand
+                      </button>
+                    </div>
+                    {serverlessUrlError && (
+                      <div className="target-error-banner font-mono">{serverlessUrlError}</div>
+                    )}
+                  </form>
+                )}
+              </>
+            ) : (
+              <>
+                <h2 className="empty-title">Understand your codebase. Visually.</h2>
+                <p className="empty-description">
+                  Select a repository or enter a directory path, then click <strong>Analyze</strong> to explore AST symbols, dependencies, and change impact.
+                </p>
+              </>
+            )}
           </div>
         )}
 
@@ -811,7 +925,11 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         <div className="footer-left">
           <span>{repositoryName}</span>
           <span className="footer-sep">/</span>
-          <span>{layoutName}</span>
+          <span>
+            {usedDagreFallback && layoutName === "dagre"
+              ? "concentric (dagre fallback)"
+              : layoutName}
+          </span>
           {graphData && (
             <>
               <span className="footer-sep">/</span>

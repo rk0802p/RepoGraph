@@ -29,6 +29,7 @@ interface RepositoryExplorerProps {
   impactedPaths: Set<string>;
   changedFilePath: string | null;
   collapsed?: boolean;
+  isServerless?: boolean;
 }
 
 export type ExplorerTab = "workspace" | "insights";
@@ -46,6 +47,7 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
   impactedPaths,
   changedFilePath,
   collapsed = false,
+  isServerless = false,
 }) => {
   const [activeTab, setActiveTab] = useState<ExplorerTab>("workspace");
   const [treeSearch, setTreeSearch] = useState("");
@@ -320,10 +322,18 @@ export const RepositoryExplorer: React.FC<RepositoryExplorerProps> = ({
                 showTests={showTests}
                 onClearSearch={() => setTreeSearch("")}
               />
-            ) : (
+            ) : loading ? (
               <div className="explorer-loading-state">
                 <span className="mini-spinner-large" />
                 <p>Scanning repository...</p>
+              </div>
+            ) : (
+              <div className="explorer-loading-state">
+                <p>
+                  {isServerless
+                    ? "Clone a public GitHub URL above to explore its files."
+                    : "Select a repository and click Scan."}
+                </p>
               </div>
             )}
           </div>

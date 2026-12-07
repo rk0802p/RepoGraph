@@ -113,20 +113,24 @@ function handleRepositoryError(
 // GET /api/repositories (Lists all available local & registered repositories)
 repositoriesRouter.get('/', async (_req: Request, res: Response) => {
   try {
-    const list: Repository[] = Array.from(registeredRepositories.values());
+    const list: Repository[] = Array.from(registeredRepositories.values()).filter(
+      (repo) => !(config.isServerless && repo.id === 'repo-sample-01')
+    );
 
-    // Also check if RepoGraph itself is available in workspace
-    const defaultResolution = await resolveRepository('RepoGraph');
-    if (!('error' in defaultResolution)) {
-      if (!list.some((r) => r.name === defaultResolution.repository)) {
-        list.unshift({
-          id: 'repo-repograph',
-          name: defaultResolution.repository,
-          provider: 'local',
-          defaultBranch: 'main',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
+    // Also check if RepoGraph itself is available in workspace (non-serverless only)
+    if (!config.isServerless) {
+      const defaultResolution = await resolveRepository('RepoGraph');
+      if (!('error' in defaultResolution)) {
+        if (!list.some((r) => r.name === defaultResolution.repository)) {
+          list.unshift({
+            id: 'repo-repograph',
+            name: defaultResolution.repository,
+            provider: 'local',
+            defaultBranch: 'main',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     }
 
@@ -399,7 +403,9 @@ repositoriesRouter.post('/impact', analyzeLimiter, async (req: Request, res: Res
 // GET /api/repositories/:id
 repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
   const repoId = req.params.id as string;
-  let repo = registeredRepositories.get(repoId);
+  let repo = config.isServerless && repoId === 'repo-sample-01'
+    ? undefined
+    : registeredRepositories.get(repoId);
 
   // If not in registered map, try to resolve as a directory name
   if (!repo) {

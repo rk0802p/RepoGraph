@@ -89,6 +89,12 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.equal(withGit.repo, 'next.js');
     assert.equal(withGit.canonicalUrl, 'https://github.com/vercel/next.js');
 
+    const withTrailingSlash = validateGitHubRepoUrl('https://github.com/owner/repo/');
+    assert.equal(withTrailingSlash.canonicalUrl, 'https://github.com/owner/repo');
+
+    const withWww = validateGitHubRepoUrl('https://www.github.com/owner/repo');
+    assert.equal(withWww.canonicalUrl, 'https://github.com/owner/repo');
+
     const withSpaces = validateGitHubRepoUrl('  https://github.com/owner/repo  ');
     assert.equal(withSpaces.canonicalUrl, 'https://github.com/owner/repo');
 
@@ -98,13 +104,14 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     assert.equal(withPunct.canonicalUrl, 'https://github.com/my.owner_1-a/my.repo_2-b');
   });
 
-  it('gives specific error messages for trailing slashes, profile URLs, /tree/, /blob/, and www.github.com', () => {
+  it('gives specific error messages and blocks look-alike hosts with 403', () => {
     const cases: Array<[string, RegExp, number]> = [
-      ['https://github.com/owner/repo/', /trailing slash/i, 400],
       ['https://github.com/owner', /profile URL/i, 400],
       ['https://github.com/owner/repo/tree/main', /branch or file link/i, 400],
       ['https://github.com/owner/repo/blob/main/README.md', /branch or file link/i, 400],
-      ['https://www.github.com/owner/repo', /without "www\."/i, 403],
+      ['https://github.com.evil.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
+      ['https://www.github.com.evil.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
+      ['https://api.github.com/owner/repo', /Only github\.com repositories are allowed/i, 403],
     ];
     for (const [url, pattern, status] of cases) {
       assert.throws(
@@ -183,8 +190,8 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
       },
     });
 
-    assert.equal(capturedUrl, 'https://api.github.com/repos/example/sample-lib/tarball');
-    assert.equal(capturedAccept, 'application/vnd.github+json');
+    assert.equal(capturedUrl, 'https://codeload.github.com/example/sample-lib/tar.gz/HEAD');
+    assert.equal(capturedAccept, 'application/gzip, application/octet-stream');
     assert.ok(existsSync(entry.targetDir));
     assert.ok(existsSync(path.join(entry.targetDir, CLONE_META_FILENAME)));
 
@@ -343,5 +350,145 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
     // Force TTL eviction with ttlMs = -1
     await evictStaleClones(-1, 10);
     assert.equal(existsSync(entry.targetDir), false);
+  });
+
+  it('uses codeload.github.com for unauthenticated clones and handles 404, 403, 429, and disallowed redirects', async () => {
+    const requestedUrls: string[] = [];
+    const entry = await cloneRemoteRepository('https://github.com/example/codeload-ok', {
+      fetchFn: async (input) => {
+        requestedUrls.push(String(input));
+        return createTarGzResponse([
+          { name: 'example-codeload-ok-111/src/index.ts', content: 'export const ok = true;' },
+        ]);
+      },
+    });
+    assert.equal(requestedUrls[0], 'https://codeload.github.com/example/codeload-ok/tar.gz/HEAD');
+    assert.equal(entry.fileCount, 1);
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/missing-repo', {
+          fetchFn: async () => new Response('Not Found', { status: 404 }),
+        }),
+      (err: unknown) => err instanceof RemoteRepoError && err.statusCode === 404
+    );
+
+    const resetEpoch = Math.floor(Date.now() / 1000) + 120;
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/rate-403', {
+          fetchFn: async () =>
+            new Response('Forbidden', {
+              status: 403,
+              headers: { 'x-ratelimit-reset': String(resetEpoch) },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 502 &&
+        /Rate limit resets in ~\d+s\./.test(err.message)
+    );
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/rate-429', {
+          fetchFn: async () =>
+            new Response('Too Many Requests', {
+              status: 429,
+              headers: { 'retry-after': '45' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 429 &&
+        /Retry after 45s\./.test(err.message)
+    );
+
+    await assert.rejects(
+      async () =>
+        cloneRemoteRepository('https://github.com/example/bad-redirect', {
+          fetchFn: async () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: 'https://evil.example/archive.tar.gz' },
+            }),
+        }),
+      (err: unknown) =>
+        err instanceof RemoteRepoError &&
+        err.statusCode === 403 &&
+        /disallowed host "evil\.example"/i.test(err.message)
+    );
+  });
+
+  it('uses api.github.com with token, strips Authorization on codeload redirect, supports relative Location, and blocks other hosts', async () => {
+    const prevToken = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'ghp_test_secret_token';
+    try {
+      const seenRequests: Array<{ url: string; auth: string | null }> = [];
+      const entry = await cloneRemoteRepository('https://github.com/example/auth-redirect', {
+        allowPrivateToken: true,
+        fetchFn: async (input, init) => {
+          const url = String(input);
+          const headers = new Headers(init?.headers);
+          seenRequests.push({ url, auth: headers.get('authorization') });
+          if (url === 'https://api.github.com/repos/example/auth-redirect/tarball') {
+            return new Response(null, {
+              status: 302,
+              headers: { location: '/repos/example/auth-redirect/tarball/HEAD' },
+            });
+          }
+          if (url === 'https://api.github.com/repos/example/auth-redirect/tarball/HEAD') {
+            return new Response(null, {
+              status: 302,
+              headers: { location: 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD' },
+            });
+          }
+          if (url === 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD') {
+            return createTarGzResponse([
+              { name: 'example-auth-redirect-111/src/index.ts', content: 'export const auth = true;' },
+            ]);
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      });
+
+      assert.equal(entry.fileCount, 1);
+      assert.deepEqual(seenRequests, [
+        {
+          url: 'https://api.github.com/repos/example/auth-redirect/tarball',
+          auth: 'Bearer ghp_test_secret_token',
+        },
+        {
+          url: 'https://api.github.com/repos/example/auth-redirect/tarball/HEAD',
+          auth: 'Bearer ghp_test_secret_token',
+        },
+        {
+          url: 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD',
+          auth: null,
+        },
+      ]);
+
+      await assert.rejects(
+        async () =>
+          cloneRemoteRepository('https://github.com/example/auth-bad-host', {
+            allowPrivateToken: true,
+            fetchFn: async () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: 'https://attacker.example/tar.gz' },
+              }),
+          }),
+        (err: unknown) =>
+          err instanceof RemoteRepoError &&
+          err.statusCode === 403 &&
+          /disallowed host "attacker\.example"/i.test(err.message)
+      );
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.GITHUB_TOKEN;
+      } else {
+        process.env.GITHUB_TOKEN = prevToken;
+      }
+    }
   });
 });

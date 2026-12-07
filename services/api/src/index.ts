@@ -4,9 +4,12 @@ import { sweepOrphanedCloneDirs } from './services/remoteRepoService.js';
 
 const validation = validateConfig(config);
 if (!validation.valid) {
-  console.error('[Config Error] Invalid configuration detected:');
-  for (const err of validation.errors) {
-    console.error(`  - ${err}`);
+  const errorMessage = `[Config Error] Invalid configuration detected:\n${validation.errors
+    .map((err) => `  - ${err}`)
+    .join('\n')}`;
+  console.error(errorMessage);
+  if (config.isServerless) {
+    throw new Error(errorMessage);
   }
   process.exit(1);
 }

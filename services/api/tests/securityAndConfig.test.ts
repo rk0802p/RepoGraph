@@ -537,3 +537,40 @@ test('GET /api/health exposes serverless mode flag', async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Serverless mode hides local RepoGraph sample entry and rejects path "RepoGraph"', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const { config } = await import('../src/config/index.js');
+  const origServerless = config.isServerless;
+  config.isServerless = true;
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  try {
+    const listRes = await fetch(`http://127.0.0.1:${addr.port}/api/repositories`);
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as { repositories: Array<{ id: string; name: string }> };
+    assert.equal(
+      listBody.repositories.some((r) => r.id === 'repo-sample-01' || r.id === 'repo-repograph'),
+      false,
+      'Local sample RepoGraph entries should be hidden in serverless mode'
+    );
+
+    const sampleRes = await fetch(`http://127.0.0.1:${addr.port}/api/repositories/repo-sample-01`);
+    assert.equal(sampleRes.status, 404);
+
+    const analyzeRes = await fetch(`http://127.0.0.1:${addr.port}/api/repositories/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'RepoGraph' }),
+    });
+    assert.equal(analyzeRes.status, 400);
+    const analyzeBody = (await analyzeRes.json()) as { error: string };
+    assert.match(analyzeBody.error, /serverless mode/i);
+  } finally {
+    config.isServerless = origServerless;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -7,8 +7,11 @@ export default defineConfig({
   resolve: {
     preserveSymlinks: true,
   },
+  optimizeDeps: {
+    exclude: ['@repograph/shared-types'],
+  },
   server: {
-    host: true,
+    host: process.env.DEV_HOST?.trim() || '127.0.0.1',
     port: 5173,
     proxy: {
       '/api': {
