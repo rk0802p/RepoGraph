@@ -158,6 +158,8 @@ Open your browser at **[http://localhost:5173](http://localhost:5173)**.
 ### Troubleshooting
 
 - **`API request failed: 500` or stuck on `Scanning repository...` in local dev:** The API binds to `127.0.0.1` by default (`HOST=127.0.0.1`), so `http://[::1]:3000` is not listening. `apps/web/vite.config.ts` proxies `/api` to `http://127.0.0.1:3000` (rather than `http://localhost:3000`, which can resolve to `::1` first and return `ECONNREFUSED`). If you override `HOST` or `PORT`, ensure your proxy target matches.
+- **Exposing the Vite dev server on your LAN (`DEV_HOST`):** `apps/web/vite.config.ts` defaults `server.host` to `127.0.0.1` (loopback only). To bind to all interfaces (or a specific IP), set `DEV_HOST=0.0.0.0` (e.g. `DEV_HOST=0.0.0.0 npm run dev:web`). Restart `dev:web` after changing `vite.config.ts` or `DEV_HOST`.
+- **Stale workspace exports in Vite dev:** After changing workspace exports (e.g. in `packages/shared-types`), run `npm --workspace=web run dev -- --force` (`vite --force`) once if Vite's dependency cache is stale.
 
 ---
 
@@ -224,6 +226,19 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 | `TRUST_PROXY` | `1` (auto-default on Vercel) | Uses `X-Forwarded-For` for per-client rate limiting |
 | `GITHUB_TOKEN` | *(unset)* | Prevents private-repo token exposure in public demo |
 | `MAX_FILES` | `2000` (auto-capped in serverless) | Keeps AST analysis within serverless memory/timeout |
+
+#### Deploying to Vercel
+
+- **Required environment variables:** Set `NODE_ENV=production` and either `REPOGRAPH_API_KEY` (recommended for private deployments) or `ALLOW_UNAUTHENTICATED_API=true` (for public demos). Without one of those, serverless startup fails with a `[Config Error]`.
+- **Redeploy after env changes:** Any environment variable change in the Vercel Dashboard only takes effect after triggering a new deployment (**Deployments → Redeploy**).
+- **Deployment Protection:** Enable Vercel Deployment Protection (Vercel Authentication / Password Protection) for private team or preview deployments.
+- **Per-instance rate limits:** Without an external store (like Redis), Express rate limiters are tracked in memory per serverless function instance rather than globally across concurrent instances.
+- **No `GITHUB_TOKEN`:** Leave `GITHUB_TOKEN` unset on public demos so unauthenticated visitors cannot clone private repositories.
+- **Post-deploy checks:**
+  1. `GET /api/health` returns HTTP `200` with `"serverless": true`.
+  2. The web UI loads without `500` errors (and shows the expected demo/status state).
+  3. Running an analysis completes and renders the dependency graph.
+  4. Cloning and analyzing a small public GitHub repository (e.g. `https://github.com/expressjs/cors`) succeeds.
 - **Enterprise Infrastructure (Blueprint)**: The included PostgreSQL 16 + `pgvector` migration (`0001_initial_schema.sql`) and Redis container services provide the persistence and queueing blueprint for multi-tenant repositories, persistent vector embeddings, and background worker offloading.
 
 ---
