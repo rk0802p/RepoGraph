@@ -29,5 +29,8 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Proxy smoke test
+        run: npm run test:proxy
+
       - name: Benchmark
         run: npm run benchmark -- --json
