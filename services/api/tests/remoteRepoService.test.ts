@@ -419,4 +419,76 @@ describe('Remote GitHub Repository Security & Clone Service', () => {
         /disallowed host "evil\.example"/i.test(err.message)
     );
   });
+
+  it('uses api.github.com with token, strips Authorization on codeload redirect, supports relative Location, and blocks other hosts', async () => {
+    const prevToken = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = 'ghp_test_secret_token';
+    try {
+      const seenRequests: Array<{ url: string; auth: string | null }> = [];
+      const entry = await cloneRemoteRepository('https://github.com/example/auth-redirect', {
+        allowPrivateToken: true,
+        fetchFn: async (input, init) => {
+          const url = String(input);
+          const headers = new Headers(init?.headers);
+          seenRequests.push({ url, auth: headers.get('authorization') });
+          if (url === 'https://api.github.com/repos/example/auth-redirect/tarball') {
+            return new Response(null, {
+              status: 302,
+              headers: { location: '/repos/example/auth-redirect/tarball/HEAD' },
+            });
+          }
+          if (url === 'https://api.github.com/repos/example/auth-redirect/tarball/HEAD') {
+            return new Response(null, {
+              status: 302,
+              headers: { location: 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD' },
+            });
+          }
+          if (url === 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD') {
+            return createTarGzResponse([
+              { name: 'example-auth-redirect-111/src/index.ts', content: 'export const auth = true;' },
+            ]);
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      });
+
+      assert.equal(entry.fileCount, 1);
+      assert.deepEqual(seenRequests, [
+        {
+          url: 'https://api.github.com/repos/example/auth-redirect/tarball',
+          auth: 'Bearer ghp_test_secret_token',
+        },
+        {
+          url: 'https://api.github.com/repos/example/auth-redirect/tarball/HEAD',
+          auth: 'Bearer ghp_test_secret_token',
+        },
+        {
+          url: 'https://codeload.github.com/example/auth-redirect/tar.gz/HEAD',
+          auth: null,
+        },
+      ]);
+
+      await assert.rejects(
+        async () =>
+          cloneRemoteRepository('https://github.com/example/auth-bad-host', {
+            allowPrivateToken: true,
+            fetchFn: async () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: 'https://attacker.example/tar.gz' },
+              }),
+          }),
+        (err: unknown) =>
+          err instanceof RemoteRepoError &&
+          err.statusCode === 403 &&
+          /disallowed host "attacker\.example"/i.test(err.message)
+      );
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.GITHUB_TOKEN;
+      } else {
+        process.env.GITHUB_TOKEN = prevToken;
+      }
+    }
+  });
 });

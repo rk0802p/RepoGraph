@@ -491,7 +491,9 @@ export async function cloneRemoteRepository(
       'User-Agent': 'RepoGraph/1.0',
     };
 
-    const allowedRedirectHosts = new Set(['github.com', 'codeload.github.com']);
+    const allowedRedirectHosts = githubToken
+      ? new Set(['github.com', 'codeload.github.com', 'api.github.com'])
+      : new Set(['github.com', 'codeload.github.com']);
     const maxRedirects = 5;
 
     let fileCount = 0;
