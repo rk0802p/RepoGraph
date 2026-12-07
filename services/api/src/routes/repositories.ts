@@ -306,6 +306,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
         workspacePackages: 'workspacePackages' in resolved ? resolved.workspacePackages : undefined,
         commitSha: 'commitSha' in resolved ? resolved.commitSha : undefined,
         branch: 'branch' in resolved ? resolved.branch : undefined,
+        skippedSymlinks: cloned.skippedSymlinks,
       }
     );
 
