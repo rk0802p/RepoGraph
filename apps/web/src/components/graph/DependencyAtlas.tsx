@@ -24,7 +24,10 @@ import {
   FOLDER_GROUPING_THRESHOLD,
   groupNodesByAdaptiveFolders,
 } from "../../utils/graphElements";
-import { applyImpactHighlightsToCy } from "../../utils/clusterImpact";
+import {
+  applyImpactHighlightsToCy,
+  selectImpactedClustersToExpand,
+} from "../../utils/clusterImpact";
 import {
   animateFitWithSafeZoom,
   applyIncrementalFolderChange,
@@ -149,6 +152,13 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   fileByPathRef.current = fileByPath;
 
   const isLargeGraph = (graphData?.nodes.length ?? 0) > FOLDER_GROUPING_THRESHOLD;
+  const expandImpactedPlan = useMemo(
+    () =>
+      isGrouped && impactReport
+        ? selectImpactedClustersToExpand(clusterMembership, impactReport, expandedFolders)
+        : null,
+    [isGrouped, impactReport, clusterMembership, expandedFolders]
+  );
   const prevExpandedRef = useRef<Set<string>>(new Set());
   const activeGraphRef = useRef<DependencyGraph | null>(null);
 
@@ -663,6 +673,32 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
                 >
                   <span>Expand all</span>
                 </button>
+                {expandImpactedPlan && expandImpactedPlan.totalCollapsedCount > 0 && (
+                  <button
+                    type="button"
+                    className="action-pill-btn"
+                    onClick={() => {
+                      setExpandedFolders((prev) => {
+                        const next = new Set(prev);
+                        for (const key of expandImpactedPlan.folderKeys) {
+                          next.add(key);
+                        }
+                        return next;
+                      });
+                    }}
+                    title={
+                      expandImpactedPlan.capped
+                        ? `Expand top ${expandImpactedPlan.folderKeys.length} of ${expandImpactedPlan.totalCollapsedCount} impacted folders (capped at 300 nodes / 15 clusters)`
+                        : `Expand ${expandImpactedPlan.folderKeys.length} impacted folder(s)`
+                    }
+                  >
+                    <span>
+                      {expandImpactedPlan.capped
+                        ? `Expand top impacted (${expandImpactedPlan.folderKeys.length})`
+                        : `Expand impacted (${expandImpactedPlan.folderKeys.length})`}
+                    </span>
+                  </button>
+                )}
               </>
             )}
 

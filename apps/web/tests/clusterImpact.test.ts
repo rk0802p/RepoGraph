@@ -14,6 +14,8 @@ import {
 import {
   applyImpactHighlightsToCy,
   computeClusterImpactSummary,
+  formatClusterImpactLabel,
+  selectImpactedClustersToExpand,
 } from "../src/utils/clusterImpact.js";
 import { applyIncrementalFolderChange } from "../src/components/graph/graphLayouts.js";
 
@@ -278,11 +280,11 @@ describe("applyImpactHighlightsToCy (headless Cytoscape)", () => {
 
     assert.equal(alphaCluster.hasClass("impact-changed"), true);
     assert.equal(alphaCluster.hasClass("dimmed"), false);
-    assert.equal(alphaCluster.data("displayLabel"), "alpha (2) · root + 1 impacted");
+    assert.equal(alphaCluster.data("displayLabel"), "alpha (2)\nroot + 1 impacted");
 
     assert.equal(betaCluster.hasClass("impact-direct"), true);
     assert.equal(betaCluster.hasClass("dimmed"), false);
-    assert.equal(betaCluster.data("displayLabel"), "beta (1) · 1 impacted");
+    assert.equal(betaCluster.data("displayLabel"), "beta (1)\n1 impacted");
 
     assert.equal(gammaCluster.hasClass("dimmed"), true);
     assert.equal(gammaCluster.data("displayLabel"), undefined);
@@ -326,7 +328,7 @@ describe("applyImpactHighlightsToCy (headless Cytoscape)", () => {
     const alphaCollapsedAgain = cy.getElementById("folder:alpha");
     assert.equal(alphaCollapsedAgain.hasClass("folder-cluster"), true);
     assert.equal(alphaCollapsedAgain.hasClass("impact-changed"), true);
-    assert.equal(alphaCollapsedAgain.data("displayLabel"), "alpha (2) · root + 1 impacted");
+    assert.equal(alphaCollapsedAgain.data("displayLabel"), "alpha (2)\nroot + 1 impacted");
 
     // 4. Clear impact: labels and classes restored
     applyImpactHighlightsToCy(cy, null, collapsedBuilt.clusterMembership, collapsedAgain);
@@ -388,5 +390,53 @@ describe("applyImpactHighlightsToCy (headless Cytoscape)", () => {
     );
     assert.ok(collapsedMs < 500, `Expected collapsed apply < 500ms, got ${collapsedMs.toFixed(2)}ms`);
     assert.ok(expandedMs < 500, `Expected expanded apply < 500ms, got ${expandedMs.toFixed(2)}ms`);
+  });
+
+  it("formats deep folder displayLabel on two lines so impact badge never truncates", () => {
+    const label = formatClusterImpactLabel("packages/vite/src/node/__tests__ (22)", {
+      level: "changed",
+      impactedCount: 2,
+      hasRoot: true,
+    });
+    const [line1, line2] = label.split("\n");
+    assert.ok(line1.length <= 28, `Expected line1 <= 28 chars, got ${line1.length}`);
+    assert.ok(line1.includes("…"));
+    assert.equal(line2, "root + 2 impacted");
+  });
+
+  it("selectImpactedClustersToExpand excludes expanded folders and enforces 300-node / 15-cluster caps", () => {
+    const specs: Array<{ id: string; path: string; language: string; extension: string }> = [];
+    const impactedFiles: ChangeImpactReport["impactedFiles"] = [];
+    for (let c = 0; c < 18; c += 1) {
+      for (let f = 0; f < 30; f += 1) {
+        const p = `pkg_${String(c).padStart(2, "0")}/file_${f}.ts`;
+        specs.push({ id: p, path: p, language: "TypeScript", extension: ".ts" });
+      }
+      if (c > 0) {
+        const target = `pkg_${String(c).padStart(2, "0")}/file_0.ts`;
+        impactedFiles.push({
+          path: target,
+          relationship: c <= 5 ? "direct" : "transitive",
+          distance: c <= 5 ? 1 : 2,
+          dependencyChain: ["pkg_00/file_0.ts", target],
+        });
+      }
+    }
+
+    const membership = buildClusterMembership(specs, 150, 6);
+    const report = makeReport("pkg_00/file_0.ts", impactedFiles);
+
+    // 18 clusters * 30 nodes = 540 nodes > 300 cap -> should cap at 10 clusters (300 nodes)
+    const plan = selectImpactedClustersToExpand(membership, report, new Set());
+    assert.equal(plan.totalCollapsedCount, 18);
+    assert.equal(plan.capped, true);
+    assert.equal(plan.folderKeys.length, 10);
+    assert.equal(plan.projectedNodes, 300);
+    assert.equal(plan.folderKeys[0], "pkg_00");
+
+    // When pkg_00 is already expanded, it is excluded
+    const planAfterExpand = selectImpactedClustersToExpand(membership, report, new Set(["pkg_00"]));
+    assert.equal(planAfterExpand.totalCollapsedCount, 17);
+    assert.equal(planAfterExpand.folderKeys.includes("pkg_00"), false);
   });
 });

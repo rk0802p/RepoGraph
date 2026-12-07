@@ -70,17 +70,92 @@ export function computeClusterImpactSummary(
   return summary;
 }
 
+function truncateMiddle(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  const keepStart = Math.max(4, Math.floor((maxLen - 1) * 0.35));
+  const keepEnd = Math.max(8, maxLen - 1 - keepStart);
+  return `${text.slice(0, keepStart)}…${text.slice(-keepEnd)}`;
+}
+
 export function formatClusterImpactLabel(
   baseLabel: string,
   summary: ClusterImpactSummary
 ): string {
-  if (summary.hasRoot && summary.impactedCount > 0) {
-    return `${baseLabel} · root + ${summary.impactedCount} impacted`;
+  const line1 = truncateMiddle(baseLabel, 28);
+  const badge =
+    summary.hasRoot && summary.impactedCount > 0
+      ? `root + ${summary.impactedCount} impacted`
+      : summary.hasRoot
+        ? "root"
+        : `${summary.impactedCount} impacted`;
+  return `${line1}\n${badge}`;
+}
+
+export interface ExpandImpactedPlan {
+  folderKeys: string[];
+  totalCollapsedCount: number;
+  capped: boolean;
+  projectedNodes: number;
+}
+
+/**
+ * Selects collapsed impacted folders to expand, ordered by severity and impact
+ * count, while capping expansion to `maxNodes` (300) and `maxClusters` (15)
+ * to avoid layout stalls.
+ */
+export function selectImpactedClustersToExpand(
+  membership: ClusterMembership | null | undefined,
+  impactReport: ChangeImpactReport | null | undefined,
+  expandedFolders: Set<string>,
+  maxNodes = 300,
+  maxClusters = 15
+): ExpandImpactedPlan {
+  if (!membership || !impactReport) {
+    return { folderKeys: [], totalCollapsedCount: 0, capped: false, projectedNodes: 0 };
   }
-  if (summary.hasRoot) {
-    return `${baseLabel} · root`;
+
+  const summary = computeClusterImpactSummary(membership, impactReport);
+  const candidates: Array<{
+    folderKey: string;
+    level: ImpactSeverityLevel;
+    impactedCount: number;
+    memberCount: number;
+  }> = [];
+
+  for (const [clusterId, entry] of summary.entries()) {
+    const folderKey = clusterId.startsWith("folder:") ? clusterId.slice(7) : clusterId;
+    if (expandedFolders.has(folderKey)) continue;
+    const memberCount = membership.folderNodes.get(folderKey)?.length ?? 0;
+    candidates.push({
+      folderKey,
+      level: entry.level,
+      impactedCount: entry.impactedCount,
+      memberCount,
+    });
   }
-  return `${baseLabel} · ${summary.impactedCount} impacted`;
+
+  candidates.sort((a, b) => {
+    const pDiff = LEVEL_PRIORITY[b.level] - LEVEL_PRIORITY[a.level];
+    if (pDiff !== 0) return pDiff;
+    if (b.impactedCount !== a.impactedCount) return b.impactedCount - a.impactedCount;
+    return a.folderKey.localeCompare(b.folderKey);
+  });
+
+  const folderKeys: string[] = [];
+  let projectedNodes = 0;
+  for (const c of candidates) {
+    if (folderKeys.length >= maxClusters) break;
+    if (folderKeys.length > 0 && projectedNodes + c.memberCount > maxNodes) continue;
+    folderKeys.push(c.folderKey);
+    projectedNodes += c.memberCount;
+  }
+
+  return {
+    folderKeys,
+    totalCollapsedCount: candidates.length,
+    capped: folderKeys.length < candidates.length,
+    projectedNodes,
+  };
 }
 
 /**
