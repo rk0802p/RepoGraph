@@ -42,6 +42,7 @@ export interface AnalyzeOptions {
   parserTimeoutSec?: number;
   preScannedFiles?: SourceFile[];
   skippedSymlinks?: number;
+  scanSkippedSymlinks?: number;
 }
 
 const READ_CONCURRENCY = 32;
@@ -112,7 +113,8 @@ async function runAnalyzeRepository(
     ? { files: options.preScannedFiles, skippedSymlinks: 0 }
     : await scanRepositoryDetailed(rootDirectory);
   const scannedFiles = scanResult.files;
-  const totalSkippedSymlinks = (options.skippedSymlinks ?? 0) + scanResult.skippedSymlinks;
+  const extractedSkipped = options.skippedSymlinks ?? 0;
+  const scanSkipped = (options.scanSkippedSymlinks ?? 0) + scanResult.skippedSymlinks;
   const isServerless = Boolean(process.env.VERCEL);
   const truncated = isServerless && scannedFiles.length > SERVERLESS_MAX_FILES;
   const sourceFiles = truncated ? scannedFiles.slice(0, SERVERLESS_MAX_FILES) : scannedFiles;
@@ -122,9 +124,14 @@ async function runAnalyzeRepository(
       `Serverless file limit reached: analyzed ${SERVERLESS_MAX_FILES} of ${scannedFiles.length} discovered files.`
     );
   }
-  if (totalSkippedSymlinks > 0) {
+  if (extractedSkipped > 0) {
     limitations.push(
-      `Skipped ${totalSkippedSymlinks} unsafe or broken symlink(s) during repository scan.`
+      `Skipped ${extractedSkipped} symlink(s) during repository extraction.`
+    );
+  }
+  if (scanSkipped > 0) {
+    limitations.push(
+      `Skipped ${scanSkipped} unsafe or broken symlink(s) during repository scan.`
     );
   }
 
@@ -442,7 +449,7 @@ export async function getOrAnalyzeRepository(
 
   let effectiveFingerprint = fingerprint.commitSha;
   let preScannedFiles = options.preScannedFiles;
-  let scannedSkippedSymlinks = options.skippedSymlinks ?? 0;
+  let scanSkippedSymlinks = options.scanSkippedSymlinks ?? 0;
 
   if (!effectiveFingerprint || effectiveFingerprint === "HEAD") {
     const resolvedRoot = path.resolve(rootDirectory);
@@ -453,7 +460,7 @@ export async function getOrAnalyzeRepository(
       if (!preScannedFiles) {
         const detailed = await scanRepositoryDetailed(rootDirectory);
         preScannedFiles = detailed.files;
-        scannedSkippedSymlinks += detailed.skippedSymlinks;
+        scanSkippedSymlinks += detailed.skippedSymlinks;
       }
       const computed = await computeStatFingerprint(rootDirectory, preScannedFiles);
       effectiveFingerprint = computed.fingerprint;
@@ -486,6 +493,6 @@ export async function getOrAnalyzeRepository(
     commitSha: effectiveFingerprint,
     branch: fingerprint.branch,
     preScannedFiles,
-    skippedSymlinks: scannedSkippedSymlinks,
+    scanSkippedSymlinks,
   });
 }
