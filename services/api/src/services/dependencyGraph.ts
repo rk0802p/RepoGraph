@@ -65,6 +65,9 @@ export function buildDependencyGraph(
       };
       const itemIsTypeOnly = Boolean(item.isTypeOnly);
 
+      const isHeuristicOrDynamic =
+        Boolean(item.isDynamic) || resolutionMethod === "heuristic";
+
       if (!existing) {
         edgesMap.set(edgeKey, {
           id: edgeKey,
@@ -74,7 +77,7 @@ export function buildDependencyGraph(
           startLine: item.startLine,
           relationType,
           resolutionMethod,
-          confidence: item.isDynamic ? "likely" : "observed",
+          confidence: isHeuristicOrDynamic ? "likely" : "observed",
           evidence: itemEvidence,
           ...(itemIsTypeOnly ? { isTypeOnly: true } : {}),
         });
@@ -109,7 +112,7 @@ export function buildDependencyGraph(
           }
         }
 
-        if (!item.isDynamic) {
+        if (!isHeuristicOrDynamic) {
           existing.confidence = "observed";
         }
         if (additional.length > 0) {

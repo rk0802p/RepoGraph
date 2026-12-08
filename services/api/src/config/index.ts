@@ -26,6 +26,7 @@ export interface AppConfig {
   githubToken?: string;
   apiKey?: string;
   allowUnauthenticatedApi: boolean;
+  allowServerTokenForAll: boolean;
   limits: AppLimits;
 }
 
@@ -210,6 +211,20 @@ export function parseAndValidateConfig(
   const githubToken = rawEnv.GITHUB_TOKEN?.trim() || undefined;
   const apiKey = rawEnv.REPOGRAPH_API_KEY?.trim() || undefined;
   const allowUnauthenticatedApi = rawEnv.ALLOW_UNAUTHENTICATED_API?.trim().toLowerCase() === 'true';
+  const rawAllowServerTokenForAll =
+    rawEnv.ALLOW_SERVER_TOKEN_FOR_ALL?.trim().toLowerCase() === 'true';
+  let allowServerTokenForAll = false;
+  if (rawAllowServerTokenForAll) {
+    if (isServerless) {
+      if (!apiKey) {
+        warnings.push(
+          'ALLOW_SERVER_TOKEN_FOR_ALL=true is ignored in serverless deployments when REPOGRAPH_API_KEY is not set.'
+        );
+      }
+    } else {
+      allowServerTokenForAll = true;
+    }
+  }
 
   if (nodeEnv === 'production' && !apiKey && !allowUnauthenticatedApi) {
     errors.push(
@@ -242,6 +257,7 @@ export function parseAndValidateConfig(
     ...(githubToken ? { githubToken } : {}),
     ...(apiKey ? { apiKey } : {}),
     allowUnauthenticatedApi,
+    allowServerTokenForAll,
     limits: {
       maxFiles,
       maxDepth,
@@ -263,6 +279,27 @@ export function parseAndValidateConfig(
 // Active startup config
 const parsed = parseAndValidateConfig(process.env);
 export const config: AppConfig = parsed.config;
+
+for (const warning of parsed.result.warnings) {
+  if (warning.includes('ALLOW_SERVER_TOKEN_FOR_ALL')) {
+    console.warn(`[Config Warning] ${warning}`);
+  }
+}
+
+export function shouldAllowServerToken(options: {
+  isAuthenticatedCaller: boolean;
+  hasApiKey: boolean;
+  allowServerTokenForAll: boolean;
+  isServerless: boolean;
+}): boolean {
+  if (options.isAuthenticatedCaller) {
+    return true;
+  }
+  if (options.hasApiKey) {
+    return false;
+  }
+  return options.allowServerTokenForAll && !options.isServerless;
+}
 
 /**
  * Validates configuration and raw environment inputs.

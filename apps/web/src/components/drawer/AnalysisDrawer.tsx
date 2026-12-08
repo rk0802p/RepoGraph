@@ -400,9 +400,23 @@ export const AnalysisDrawer: React.FC<AnalysisDrawerProps> = ({
                       <div key={item.path} className="impact-tree-card">
                         <div className="tree-card-top">
                           <span className="file-title font-mono">{getFileName(item.path)}</span>
-                          <span className={`distance-tag ${item.relationship} font-mono`}>
-                            {item.relationship === "direct" ? "Distance 1" : `Distance ${item.distance}`}
-                          </span>
+                          <div className="tree-card-badges">
+                            {item.confidence && (
+                              <span
+                                className={`confidence-badge ${item.confidence} font-mono`}
+                                title={
+                                  item.confidence === "likely"
+                                    ? "Path includes inferred or dynamic link"
+                                    : "Statically observed impact path"
+                                }
+                              >
+                                {item.confidence}
+                              </span>
+                            )}
+                            <span className={`distance-tag ${item.relationship} font-mono`}>
+                              {item.relationship === "direct" ? "Distance 1" : `Distance ${item.distance}`}
+                            </span>
+                          </div>
                         </div>
                         <span className="full-path font-mono">{item.path}</span>
                         <div className="chain-row font-mono">

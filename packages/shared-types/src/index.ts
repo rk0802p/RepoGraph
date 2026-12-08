@@ -425,6 +425,7 @@ export interface ImpactedFile {
   dependencyChain: string[];
   importLine: number;
   isTypeOnly?: boolean;
+  confidence?: ConfidenceCategory;
 }
 
 export interface ChangeImpactReport {

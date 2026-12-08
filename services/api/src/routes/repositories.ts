@@ -10,7 +10,7 @@ import { cloneRemoteRepository, RemoteRepoError } from '../services/remoteRepoSe
 import { loadRootIgnoreMatcher } from '../services/ignoreMatcher.js';
 
 import { isPathInside } from '../services/workspaceResolver.js';
-import { config } from '../config/index.js';
+import { config, shouldAllowServerToken } from '../config/index.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -289,7 +289,12 @@ repositoriesRouter.post('/analyze', analyzeLimiter, async (req: Request, res: Re
 repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res: Response) => {
   try {
     const cloned = await cloneRemoteRepository(req.body?.url, {
-      allowPrivateToken: Boolean(res.locals.isAuthenticatedCaller),
+      allowPrivateToken: shouldAllowServerToken({
+        isAuthenticatedCaller: Boolean(res.locals.isAuthenticatedCaller),
+        hasApiKey: Boolean(config.apiKey),
+        allowServerTokenForAll: config.allowServerTokenForAll,
+        isServerless: config.isServerless,
+      }),
     });
     const resolved = await resolveRepository(cloned.id);
 

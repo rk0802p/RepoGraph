@@ -2440,6 +2440,41 @@
   flex-shrink: 0;
 }
 
+.impact-item-badges,
+.tree-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.confidence-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  text-transform: lowercase;
+  flex-shrink: 0;
+}
+
+.confidence-badge.observed {
+  background-color: var(--bg-panel);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.confidence-badge.likely {
+  background-color: rgba(217, 119, 6, 0.12);
+  color: #f59e0b;
+  border: 1px dashed rgba(245, 158, 11, 0.45);
+}
+
+.confidence-badge.uncertain {
+  background-color: var(--bg-panel);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-subtle);
+}
+
 .dep-path {
   font-size: 11px;
   color: var(--text-muted);

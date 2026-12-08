@@ -384,8 +384,12 @@ function extractTreeSitterImportedNames(node: Parser.SyntaxNode): {
   return { importedNames: names, importAliases: aliases };
 }
 
-function collectTreeSitterVarTypes(root: Parser.SyntaxNode): Map<string, string> {
+function collectTreeSitterVarTypes(root: Parser.SyntaxNode): {
+  varTypes: Map<string, string>;
+  localObjectVars: Set<string>;
+} {
   const varTypes = new Map<string, string>();
+  const localObjectVars = new Set<string>();
   function walk(node: Parser.SyntaxNode): void {
     if (node.type === "variable_declarator") {
       const nameNode = node.childForFieldName("name");
@@ -400,6 +404,8 @@ function collectTreeSitterVarTypes(root: Parser.SyntaxNode): Map<string, string>
           if (ctor?.type === "identifier") {
             varTypes.set(nameNode.text, ctor.text);
           }
+        } else if (valueNode?.type === "object") {
+          localObjectVars.add(nameNode.text);
         }
       }
     } else if (node.type === "required_parameter" || node.type === "optional_parameter") {
@@ -417,7 +423,7 @@ function collectTreeSitterVarTypes(root: Parser.SyntaxNode): Map<string, string>
     }
   }
   walk(root);
-  return varTypes;
+  return { varTypes, localObjectVars };
 }
 
 function extractReferences(
@@ -426,7 +432,7 @@ function extractReferences(
 ): SymbolReference[] {
   const refs: SymbolReference[] = [];
   const seen = new Set<string>();
-  const varTypes = collectTreeSitterVarTypes(root);
+  const { varTypes, localObjectVars } = collectTreeSitterVarTypes(root);
 
   const addRef = (
     sourceSymbol: string,
@@ -471,9 +477,13 @@ function extractReferences(
           }
         }
         if (targetName && targetName !== "require") {
-          const sourceSymbol = findEnclosingSymbolName(line, symbols);
-          if (sourceSymbol) {
-            addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
+          if (
+            !(receiverName && !receiverType && localObjectVars.has(receiverName))
+          ) {
+            const sourceSymbol = findEnclosingSymbolName(line, symbols);
+            if (sourceSymbol) {
+              addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
+            }
           }
         }
       }
@@ -873,12 +883,15 @@ function extractTsReferences(
   const seen = new Set<string>();
 
   const varTypes = new Map<string, string>();
+  const localObjectVars = new Set<string>();
   function collectTsVarTypes(n: ts.Node): void {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
       if (n.type && ts.isTypeReferenceNode(n.type) && ts.isIdentifier(n.type.typeName)) {
         varTypes.set(n.name.text, n.type.typeName.text);
       } else if (n.initializer && ts.isNewExpression(n.initializer) && ts.isIdentifier(n.initializer.expression)) {
         varTypes.set(n.name.text, n.initializer.expression.text);
+      } else if (n.initializer && ts.isObjectLiteralExpression(n.initializer)) {
+        localObjectVars.add(n.name.text);
       }
     } else if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.type && ts.isTypeReferenceNode(n.type) && ts.isIdentifier(n.type.typeName)) {
       varTypes.set(n.name.text, n.type.typeName.text);
@@ -925,9 +938,13 @@ function extractTsReferences(
         }
       }
       if (targetName && targetName !== "require") {
-        const sourceSymbol = findEnclosingSymbolName(line, symbols);
-        if (sourceSymbol) {
-          addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
+        if (
+          !(receiverName && !receiverType && localObjectVars.has(receiverName))
+        ) {
+          const sourceSymbol = findEnclosingSymbolName(line, symbols);
+          if (sourceSymbol) {
+            addRef(sourceSymbol, targetName, "CALLS", line, receiverName, receiverType);
+          }
         }
       }
     } else if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node)) {
