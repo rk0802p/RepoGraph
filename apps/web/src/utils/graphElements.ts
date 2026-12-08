@@ -119,6 +119,40 @@ export function buildClusterMembership<
 }
 
 /**
+ * Returns the collapsed `folderKey` owning `filePath`, or `null` if the graph is
+ * ungrouped, `filePath` is absent, or its cluster is already expanded.
+ */
+export function getCollapsedFolderForFile(
+  clusterMembership: ClusterMembership | null | undefined,
+  filePath: string | null | undefined,
+  expandedFolders: Set<string>
+): string | null {
+  if (!clusterMembership || !filePath) return null;
+  const folderKey = clusterMembership.pathToFolder.get(filePath);
+  if (!folderKey || expandedFolders.has(folderKey)) return null;
+  return folderKey;
+}
+
+/**
+ * Transition-only auto-expand guard: returns the `folderKey` to expand only
+ * when `nextPath` differs from `lastHandledPath` and lives in a collapsed cluster.
+ */
+export function resolveAutoExpandTransition(
+  lastHandledPath: string | null,
+  nextPath: string | null,
+  clusterMembership: ClusterMembership | null | undefined,
+  expandedFolders: Set<string>
+): { nextHandledPath: string | null; folderToExpand: string | null } {
+  if (lastHandledPath === nextPath) {
+    return { nextHandledPath: lastHandledPath, folderToExpand: null };
+  }
+  return {
+    nextHandledPath: nextPath,
+    folderToExpand: getCollapsedFolderForFile(clusterMembership, nextPath, expandedFolders),
+  };
+}
+
+/**
  * Builds Cytoscape node/edge definitions in O(N + E) using a Map lookup.
  * When `graphData.nodes.length > groupingThreshold` (default 500), collapses
  * folders by default and expands only folders in `expandedFolders`.

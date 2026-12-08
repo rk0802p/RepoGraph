@@ -10,6 +10,8 @@ import {
   buildClusterMembership,
   buildCytoscapeElements,
   FOLDER_GROUPING_THRESHOLD,
+  getCollapsedFolderForFile,
+  resolveAutoExpandTransition,
 } from "../src/utils/graphElements.js";
 import {
   applyImpactHighlightsToCy,
@@ -134,7 +136,7 @@ describe("computeClusterImpactSummary", () => {
         extension: ".ts",
       },
     ];
-    const membership = buildClusterMembership(specs, 150, 6);
+    const membership = buildClusterMembership(specs, 1, 6);
     assert.equal(
       membership.pathToFolder.get("packages/vite/src/node/ssr/mod_0.ts"),
       "packages/vite/src/node/ssr"
@@ -423,7 +425,7 @@ describe("applyImpactHighlightsToCy (headless Cytoscape)", () => {
       }
     }
 
-    const membership = buildClusterMembership(specs, 150, 6);
+    const membership = buildClusterMembership(specs, 1, 6);
     const report = makeReport("pkg_00/file_0.ts", impactedFiles);
 
     // 18 clusters * 30 nodes = 540 nodes > 300 cap -> should cap at 10 clusters (300 nodes)
@@ -438,5 +440,84 @@ describe("applyImpactHighlightsToCy (headless Cytoscape)", () => {
     const planAfterExpand = selectImpactedClustersToExpand(membership, report, new Set(["pkg_00"]));
     assert.equal(planAfterExpand.totalCollapsedCount, 17);
     assert.equal(planAfterExpand.folderKeys.includes("pkg_00"), false);
+  });
+});
+
+describe("auto-expand on file selection", () => {
+  it("resolves collapsed folder on transition, ignores manual re-collapse for same file, and no-ops for visible/unknown/ungrouped", () => {
+    const specs = [
+      { id: "alpha/one.ts", path: "alpha/one.ts", language: "TypeScript", extension: ".ts" },
+      { id: "beta/two.ts", path: "beta/two.ts", language: "TypeScript", extension: ".ts" },
+    ];
+    const membership = buildClusterMembership(specs, 1, 6);
+
+    // 1. Transition to a file inside a collapsed cluster -> expands "alpha"
+    const t1 = resolveAutoExpandTransition(null, "alpha/one.ts", membership, new Set());
+    assert.equal(t1.nextHandledPath, "alpha/one.ts");
+    assert.equal(t1.folderToExpand, "alpha");
+
+    // 2. User manually collapses "alpha" while same file stays selected -> no re-expand
+    const t2 = resolveAutoExpandTransition(t1.nextHandledPath, "alpha/one.ts", membership, new Set());
+    assert.equal(t2.nextHandledPath, "alpha/one.ts");
+    assert.equal(t2.folderToExpand, null);
+
+    // 3. Selecting an already-expanded folder's file -> no-op
+    assert.equal(getCollapsedFolderForFile(membership, "beta/two.ts", new Set(["beta"])), null);
+
+    // 4. Selecting an unknown/truncated file or ungrouped graph (null membership) -> no-op
+    assert.equal(getCollapsedFolderForFile(membership, "missing/file.ts", new Set()), null);
+    assert.equal(getCollapsedFolderForFile(null, "alpha/one.ts", new Set()), null);
+  });
+
+  it("auto-expand preserves active impact highlights on opened cluster and child nodes", () => {
+    const specs: Array<{ path: string }> = [
+      { path: "alpha/root.ts" },
+      { path: "alpha/child.ts" },
+      ...Array.from({ length: FOLDER_GROUPING_THRESHOLD + 5 }, (_, i) => ({
+        path: `filler/mod_${i}.ts`,
+      })),
+    ];
+    const { graph, files } = makeGroupedGraph(specs);
+    const expanded = new Set<string>();
+    const initial = buildCytoscapeElements(graph, files, { expandedFolders: expanded });
+    const cy = cytoscape({ headless: true, elements: initial.elements });
+
+    const report = makeReport("alpha/root.ts", [
+      {
+        path: "alpha/child.ts",
+        relationship: "direct",
+        distance: 1,
+        dependencyChain: ["alpha/root.ts", "alpha/child.ts"],
+      },
+    ]);
+
+    applyImpactHighlightsToCy(cy, report, initial.clusterMembership, expanded);
+
+    const { folderToExpand } = resolveAutoExpandTransition(
+      null,
+      "alpha/child.ts",
+      initial.clusterMembership,
+      expanded
+    );
+    assert.equal(folderToExpand, "alpha");
+
+    const nextExpanded = new Set<string>([folderToExpand!]);
+    const expandedBuilt = buildCytoscapeElements(graph, files, { expandedFolders: nextExpanded });
+    applyIncrementalFolderChange(cy, expandedBuilt.elements, expanded, nextExpanded, "concentric");
+    applyImpactHighlightsToCy(
+      cy,
+      report,
+      expandedBuilt.clusterMembership,
+      nextExpanded,
+      "alpha/child.ts"
+    );
+
+    assert.equal(cy.getElementById("folder:alpha").hasClass("folder-expanded"), true);
+    assert.equal(cy.getElementById("folder:alpha").hasClass("dimmed"), false);
+    assert.equal(cy.getElementById("alpha/root.ts").hasClass("impact-changed"), true);
+    assert.equal(cy.getElementById("alpha/child.ts").hasClass("impact-direct"), true);
+    assert.equal(cy.getElementById("alpha/child.ts").hasClass("selected"), true);
+
+    cy.destroy();
   });
 });
