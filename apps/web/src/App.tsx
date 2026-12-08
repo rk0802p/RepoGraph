@@ -27,6 +27,11 @@ import {
 import { InspectorPanel } from "./components/inspector/InspectorPanel";
 import { AnalysisDrawer } from "./components/drawer/AnalysisDrawer";
 import { CommandPalette } from "./components/palette/CommandPalette";
+import {
+  extractGitHubRepoSlug,
+  parseUrlState,
+  serializeUrlState,
+} from "./utils/urlState";
 import "./App.css";
 
 export function App() {
@@ -50,6 +55,9 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<GraphDiagnosticsResponse | null>(null);
   const analysisRequestId = useRef(0);
   const analysisAbortRef = useRef<AbortController | null>(null);
+  const [activeRemoteUrl, setActiveRemoteUrl] = useState<string | null>(null);
+  const [urlHydrationDone, setUrlHydrationDone] = useState(false);
+  const pendingUrlSelectionRef = useRef<{ file?: string; impact?: string } | null>(null);
 
   // Theme state (persisted in localStorage with prefers-color-scheme fallback)
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -129,26 +137,54 @@ export function App() {
     setImpactError(null);
   }
 
-  // Check health and list repositories on initial mount
+  // Check health, list repositories, and hydrate URL query state on initial mount
   useEffect(() => {
     let cancelled = false;
+    const initialUrl =
+      typeof window !== "undefined" ? parseUrlState(window.location.search) : {};
+
+    if (initialUrl.repo || initialUrl.file || initialUrl.impact) {
+      pendingUrlSelectionRef.current = {
+        file: initialUrl.file,
+        impact: initialUrl.impact,
+      };
+    }
+
+    if (initialUrl.repo) {
+      setRepositoryPath(initialUrl.repo);
+      setActiveRepoId(initialUrl.repo);
+      void handleCloneGitHubRepo(initialUrl.repo).catch(() => {
+        if (!cancelled) {
+          pendingUrlSelectionRef.current = null;
+          setUrlHydrationDone(true);
+        }
+      });
+    }
 
     checkApiHealth()
       .then((res) => {
         if (!cancelled) {
           setHealth(res);
           setApiError(null);
-          if (shouldAutoAnalyzeInitialRepo(res.serverless)) {
-            void performAnalysis("RepoGraph");
-          } else {
-            setRepositoryPath("");
-            setActiveRepoId("");
+          if (!initialUrl.repo) {
+            if (shouldAutoAnalyzeInitialRepo(res.serverless)) {
+              void performAnalysis("RepoGraph");
+            } else {
+              setRepositoryPath("");
+              setActiveRepoId("");
+              pendingUrlSelectionRef.current = null;
+              setUrlHydrationDone(true);
+            }
           }
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setApiError(err instanceof Error ? err.message : "Unable to reach API");
+          if (!initialUrl.repo) {
+            pendingUrlSelectionRef.current = null;
+            setUrlHydrationDone(true);
+          }
         }
       });
 
@@ -180,6 +216,7 @@ export function App() {
     const requestId = ++analysisRequestId.current;
 
     clearImpactState();
+    setActiveRemoteUrl(null);
     setLoading(true);
     setError(null);
     setSelectedFile(null);
@@ -216,6 +253,7 @@ export function App() {
   // Clone and analyze a remote GitHub repository URL
   async function handleCloneGitHubRepo(url: string) {
     clearImpactState();
+    setActiveRemoteUrl(null);
     setLoading(true);
     setError(null);
     setSelectedFile(null);
@@ -223,6 +261,7 @@ export function App() {
     try {
       const result = await cloneAndAnalyzeRepository(url);
       setAnalysis(result);
+      setActiveRemoteUrl(result.remoteUrl ?? url);
       setRepositoryPath(result.repository);
       setActiveRepoId(result.repositoryId || result.repository);
       listRepositories()
@@ -296,6 +335,91 @@ export function App() {
       setSelectedFile(fileObj);
     }
   }
+
+  // Hydrate ?file= and ?impact= once initial analysis finishes loading
+  useEffect(() => {
+    if (!analysis || loading) return;
+    const pending = pendingUrlSelectionRef.current;
+    if (!pending) {
+      if (!urlHydrationDone) {
+        setUrlHydrationDone(true);
+      }
+      return;
+    }
+
+    pendingUrlSelectionRef.current = null;
+    const validNodes = new Set(analysis.graph.nodes.map((n) => n.path));
+
+    if (pending.file && validNodes.has(pending.file)) {
+      const targetFile = analysis.files.find((f) => f.path === pending.file) ?? null;
+      if (targetFile) {
+        setSelectedFile(targetFile);
+      }
+    }
+
+    if (pending.impact && validNodes.has(pending.impact)) {
+      const impactTarget = pending.impact;
+      const requestId = ++impactRequestId.current;
+      setImpactLoading(true);
+      setImpactError(null);
+      analyzeChangeImpact(analysis.repository, impactTarget)
+        .then((report) => {
+          if (impactRequestId.current === requestId) {
+            setImpactReport(report);
+          }
+        })
+        .catch((err: unknown) => {
+          if (impactRequestId.current === requestId) {
+            setImpactError(
+              err instanceof Error ? err.message : "Change-impact analysis failed."
+            );
+          }
+        })
+        .finally(() => {
+          if (impactRequestId.current === requestId) {
+            setImpactLoading(false);
+            setUrlHydrationDone(true);
+          }
+        });
+    } else {
+      setUrlHydrationDone(true);
+    }
+  }, [analysis, loading, urlHydrationDone]);
+
+  // Sync active repo/file/impact state back to URL without polluting browser history
+  useEffect(() => {
+    if (typeof window === "undefined" || !urlHydrationDone || loading) return;
+    const remoteRepo = analysis?.remoteUrl ?? activeRemoteUrl;
+    const nextSearch = serializeUrlState({
+      repoUrl: remoteRepo,
+      file: selectedFile?.path ?? null,
+      impact: impactReport?.changedFile ?? null,
+      existingSearch: window.location.search,
+    });
+    if (nextSearch !== window.location.search) {
+      const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [
+    urlHydrationDone,
+    loading,
+    analysis?.remoteUrl,
+    activeRemoteUrl,
+    selectedFile?.path,
+    impactReport?.changedFile,
+  ]);
+
+  const shareableUrl = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const remoteRepo = analysis?.remoteUrl ?? activeRemoteUrl;
+    if (!extractGitHubRepoSlug(remoteRepo)) return null;
+    const search = serializeUrlState({
+      repoUrl: remoteRepo,
+      file: selectedFile?.path ?? null,
+      impact: impactReport?.changedFile ?? null,
+    });
+    return `${window.location.origin}${window.location.pathname}${search}`;
+  }, [analysis?.remoteUrl, activeRemoteUrl, selectedFile?.path, impactReport?.changedFile]);
 
   // Analysis Limitations Banner state (reset when a new analysis loads)
   const [limitationsDismissed, setLimitationsDismissed] = useState(false);
@@ -413,6 +537,7 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         loading={loading}
+        shareUrl={shareableUrl}
       />
 
       {health?.serverless && (

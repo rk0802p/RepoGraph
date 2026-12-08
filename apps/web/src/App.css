@@ -494,10 +494,20 @@
 }
 
 .panel-toggle-btn:hover,
-.icon-action-btn:hover {
+.icon-action-btn:hover:not(:disabled) {
   background-color: var(--color-surface-hover);
   color: var(--color-accent);
   border-color: var(--color-border);
+}
+
+.icon-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.icon-action-btn.copied {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.45);
 }
 
 .panel-toggle-btn.active {

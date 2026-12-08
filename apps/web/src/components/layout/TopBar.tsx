@@ -13,6 +13,7 @@ import {
   Moon,
   Menu,
   X,
+  Link2,
 } from "lucide-react";
 import {
   validateGitHubUrlClient,
@@ -43,6 +44,7 @@ interface TopBarProps {
   theme?: "light" | "dark";
   onToggleTheme?: () => void;
   loading?: boolean;
+  shareUrl?: string | null;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -64,9 +66,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   theme = "light",
   onToggleTheme,
   loading = false,
+  shareUrl = null,
 }) => {
   const [isRepoDropdownOpen, setIsRepoDropdownOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [customRepoInput, setCustomRepoInput] = useState("");
   const [githubUrlInput, setGithubUrlInput] = useState("");
   const [githubUrlError, setGithubUrlError] = useState<string | null>(null);
@@ -137,6 +141,38 @@ export const TopBar: React.FC<TopBarProps> = ({
       onSelectRepo(customRepoInput.trim());
       setIsRepoDropdownOpen(false);
       setCustomRepoInput("");
+    }
+  }
+
+  async function handleCopyShareLink() {
+    if (!shareUrl) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = shareUrl;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
     }
   }
 
@@ -372,6 +408,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
+        {/* Copy Shareable Link */}
+        <button
+          type="button"
+          className={`icon-action-btn ${copiedLink ? "copied" : ""}`}
+          onClick={() => void handleCopyShareLink()}
+          disabled={!shareUrl}
+          title={
+            shareUrl
+              ? copiedLink
+                ? "Copied!"
+                : "Copy shareable link"
+              : "Shareable links are available for remote GitHub repositories"
+          }
+          aria-label={copiedLink ? "Copied shareable link" : "Copy shareable link"}
+        >
+          {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+        </button>
+
         {/* Architecture & About Modal */}
         <button
           type="button"
@@ -428,6 +482,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="topbar-mobile-section">
               <span className="topbar-mobile-index font-mono">01</span>
               <div className="topbar-mobile-group">
+                <button
+                  type="button"
+                  className="topbar-mobile-item"
+                  disabled={!shareUrl}
+                  onClick={() => {
+                    void handleCopyShareLink();
+                  }}
+                >
+                  <span>{copiedLink ? "Copied link" : "Copy share link"}</span>
+                  <Link2 size={13} />
+                </button>
                 <button
                   type="button"
                   className="topbar-mobile-item"
