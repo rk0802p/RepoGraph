@@ -221,15 +221,15 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 
 | Variable | Recommended Value | Reason |
 |---|---|---|
-| `NODE_ENV` | `production` | Enables production validation |
+| `NODE_ENV` | `production` (auto-set by Vercel) | Enables production validation; Vercel sets this automatically on cloud deployments |
 | `ALLOW_UNAUTHENTICATED_API` | `true` | Allows public demo UI without `REPOGRAPH_API_KEY` |
 | `TRUST_PROXY` | `1` (auto-default on Vercel) | Uses `X-Forwarded-For` for per-client rate limiting |
 | `GITHUB_TOKEN` | *(unset)* | Prevents private-repo token exposure in public demo |
-| `MAX_FILES` | `2000` (auto-capped in serverless) | Keeps AST analysis within serverless memory/timeout |
+| `MAX_FILE_COUNT` | `10000` default (`2000` AST cap auto-enforced on Vercel) | Caps tarball/scan files; serverless AST analysis is auto-capped at `2000` files |
 
 #### Deploying to Vercel
 
-- **Required environment variables:** Set `NODE_ENV=production` and either `REPOGRAPH_API_KEY` (recommended for private deployments) or `ALLOW_UNAUTHENTICATED_API=true` (for public demos). Without one of those, serverless startup fails with a `[Config Error]`.
+- **Required environment variables:** Vercel sets `NODE_ENV=production` automatically for cloud deployments (manual setting is not required). Set either `REPOGRAPH_API_KEY` (recommended for private deployments) or `ALLOW_UNAUTHENTICATED_API=true` (for public demos). When using `ALLOW_UNAUTHENTICATED_API=true`, make sure it is set for the **Production** environment (and **Preview** if used), not only Preview. Without one of those, serverless startup fails with a `[Config Error]`.
 - **Redeploy after env changes:** Any environment variable change in the Vercel Dashboard only takes effect after triggering a new deployment (**Deployments → Redeploy**).
 - **Deployment Protection:** Enable Vercel Deployment Protection (Vercel Authentication / Password Protection) for private team or preview deployments.
 - **Per-instance rate limits:** Without an external store (like Redis), Express rate limiters are tracked in memory per serverless function instance rather than globally across concurrent instances.
