@@ -1,10 +1,24 @@
 
 import type {
+  ConfidenceCategory,
   DependencyEdge,
   DependencyGraph,
   ImpactedFile,
   ChangeImpactReport,
 } from "@repograph/shared-types";
+
+const CONFIDENCE_RANK: Record<ConfidenceCategory, number> = {
+  uncertain: 0,
+  likely: 1,
+  observed: 2,
+};
+
+function minConfidence(
+  a: ConfidenceCategory,
+  b: ConfidenceCategory
+): ConfidenceCategory {
+  return CONFIDENCE_RANK[a] <= CONFIDENCE_RANK[b] ? a : b;
+}
 
 export type { ImpactedFile, ChangeImpactReport };
 
@@ -87,18 +101,29 @@ export function analyzeMultiFileChangeImpact(
     distance: number;
     importLine: number;
     isTypeOnly: boolean;
+    confidence: ConfidenceCategory;
   }> = validChangedFiles.map((filePath) => ({
     path: filePath,
     distance: 0,
     importLine: 0,
     isTypeOnly: false,
+    confidence: "observed",
   }));
 
   const visited = new Set<string>(validChangedFiles);
-  const parents = new Map<string, { parent: string; line: number; isTypeOnly: boolean }>();
+  const parents = new Map<
+    string,
+    { parent: string; line: number; isTypeOnly: boolean; confidence: ConfidenceCategory }
+  >();
   const discoveredByPath = new Map<
     string,
-    { path: string; distance: number; importLine: number; isTypeOnly: boolean }
+    {
+      path: string;
+      distance: number;
+      importLine: number;
+      isTypeOnly: boolean;
+      confidence: ConfidenceCategory;
+    }
   >();
 
   for (let index = 0; index < queue.length; index += 1) {
@@ -116,19 +141,34 @@ export function analyzeMultiFileChangeImpact(
       const edgeTypeOnly = Boolean(dependentEdge.edge.isTypeOnly);
       const pathTypeOnly =
         current.distance === 0 ? edgeTypeOnly : current.isTypeOnly || edgeTypeOnly;
+      const edgeConfidence: ConfidenceCategory =
+        dependentEdge.edge.confidence ?? "observed";
+      const pathConfidence =
+        current.distance === 0
+          ? edgeConfidence
+          : minConfidence(current.confidence, edgeConfidence);
       const distance = current.distance + 1;
 
       if (visited.has(dependentPath)) {
         // If we already visited at the same distance via a type-only path,
-        // upgrade to a runtime path if one exists.
+        // upgrade to a runtime path if one exists; at equal type-only status,
+        // prefer the higher-confidence path.
         const existing = discoveredByPath.get(dependentPath);
-        if (existing && existing.distance === distance && existing.isTypeOnly && !pathTypeOnly) {
-          existing.isTypeOnly = false;
+        if (
+          existing &&
+          existing.distance === distance &&
+          ((existing.isTypeOnly && !pathTypeOnly) ||
+            (existing.isTypeOnly === pathTypeOnly &&
+              CONFIDENCE_RANK[pathConfidence] > CONFIDENCE_RANK[existing.confidence]))
+        ) {
+          existing.isTypeOnly = pathTypeOnly;
+          existing.confidence = pathConfidence;
           existing.importLine = dependentEdge.edge.startLine;
           parents.set(dependentPath, {
             parent: current.path,
             line: dependentEdge.edge.startLine,
-            isTypeOnly: false,
+            isTypeOnly: pathTypeOnly,
+            confidence: pathConfidence,
           });
         }
         continue;
@@ -140,6 +180,7 @@ export function analyzeMultiFileChangeImpact(
         parent: current.path,
         line: dependentEdge.edge.startLine,
         isTypeOnly: pathTypeOnly,
+        confidence: pathConfidence,
       });
 
       const entry = {
@@ -147,6 +188,7 @@ export function analyzeMultiFileChangeImpact(
         distance,
         importLine: dependentEdge.edge.startLine,
         isTypeOnly: pathTypeOnly,
+        confidence: pathConfidence,
       };
       discoveredByPath.set(dependentPath, entry);
 
@@ -169,6 +211,7 @@ export function analyzeMultiFileChangeImpact(
       relationship: item.distance === 1 ? "direct" : "transitive",
       dependencyChain,
       importLine: item.importLine,
+      confidence: item.confidence,
       ...(item.isTypeOnly ? { isTypeOnly: true } : {}),
     };
   });
