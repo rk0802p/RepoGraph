@@ -515,3 +515,151 @@ describe('Incremental folder expand/collapse', () => {
     assert.equal(large.minNodeSpacing, 15);
   });
 });
+
+describe('Edge confidence propagation in graphElements', () => {
+  it('propagates confidence on ungrouped edges and expanded grouped edges', () => {
+    const nodes = [
+      { id: 'pkgA/a.ts', path: 'pkgA/a.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgB/b.ts', path: 'pkgB/b.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgB/c.ts', path: 'pkgB/c.ts', language: 'TypeScript', extension: '.ts' },
+    ];
+    const edges = [
+      {
+        id: 'e-likely',
+        source: 'pkgA/a.ts',
+        target: 'pkgB/b.ts',
+        importSource: '../pkgB/b',
+        startLine: 1,
+        relationType: 'DYNAMIC_IMPORT' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'likely' as const,
+      },
+      {
+        id: 'e-uncertain',
+        source: 'pkgA/a.ts',
+        target: 'pkgB/c.ts',
+        importSource: '../pkgB/c',
+        startLine: 2,
+        relationType: 'IMPORTS' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'uncertain' as const,
+      },
+    ];
+    const files: AnalyzedFile[] = nodes.map((n) => ({
+      path: n.path,
+      language: 'TypeScript',
+      extension: '.ts',
+      lines: 10,
+      sizeBytes: 100,
+      imports: [],
+      symbols: [],
+    }));
+
+    // Flat (ungrouped)
+    const flat = buildCytoscapeElements({ nodes, edges }, files, { groupingThreshold: 100 });
+    const flatEdges = flat.elements.filter((el) => 'source' in (el.data as Record<string, unknown>));
+    assert.equal((flatEdges[0].data as Record<string, unknown>).confidence, 'likely');
+    assert.equal((flatEdges[1].data as Record<string, unknown>).confidence, 'uncertain');
+
+    // Grouped with both folders expanded
+    const expanded = buildCytoscapeElements({ nodes, edges }, files, {
+      groupingThreshold: 1,
+      maxClusterSize: 1,
+      expandedFolders: new Set(['pkgA', 'pkgB']),
+    });
+    const expEdges = expanded.elements.filter((el) => 'source' in (el.data as Record<string, unknown>));
+    assert.equal((expEdges[0].data as Record<string, unknown>).confidence, 'likely');
+    assert.equal((expEdges[1].data as Record<string, unknown>).confidence, 'uncertain');
+  });
+
+  it('aggregates .folder-edge confidence as observed if any edge is observed, likely if mixed likely/uncertain, or uncertain if all uncertain', () => {
+    const nodes = [
+      { id: 'pkgA/a1.ts', path: 'pkgA/a1.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgA/a2.ts', path: 'pkgA/a2.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgB/b1.ts', path: 'pkgB/b1.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgC/c1.ts', path: 'pkgC/c1.ts', language: 'TypeScript', extension: '.ts' },
+      { id: 'pkgD/d1.ts', path: 'pkgD/d1.ts', language: 'TypeScript', extension: '.ts' },
+    ];
+    const edges = [
+      // pkgA -> pkgB: likely + observed => observed
+      {
+        id: 'e1',
+        source: 'pkgA/a1.ts',
+        target: 'pkgB/b1.ts',
+        importSource: '../pkgB/b1',
+        startLine: 1,
+        relationType: 'DYNAMIC_IMPORT' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'likely' as const,
+      },
+      {
+        id: 'e2',
+        source: 'pkgA/a2.ts',
+        target: 'pkgB/b1.ts',
+        importSource: '../pkgB/b1',
+        startLine: 1,
+        relationType: 'IMPORTS' as const,
+        resolutionMethod: 'ast_relative' as const,
+        confidence: 'observed' as const,
+      },
+      // pkgA -> pkgC: uncertain + likely => likely
+      {
+        id: 'e3',
+        source: 'pkgA/a1.ts',
+        target: 'pkgC/c1.ts',
+        importSource: '../pkgC/c1',
+        startLine: 2,
+        relationType: 'IMPORTS' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'uncertain' as const,
+      },
+      {
+        id: 'e4',
+        source: 'pkgA/a2.ts',
+        target: 'pkgC/c1.ts',
+        importSource: '../pkgC/c1',
+        startLine: 2,
+        relationType: 'DYNAMIC_IMPORT' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'likely' as const,
+      },
+      // pkgA -> pkgD: all uncertain => uncertain
+      {
+        id: 'e5',
+        source: 'pkgA/a1.ts',
+        target: 'pkgD/d1.ts',
+        importSource: '../pkgD/d1',
+        startLine: 3,
+        relationType: 'IMPORTS' as const,
+        resolutionMethod: 'heuristic' as const,
+        confidence: 'uncertain' as const,
+      },
+    ];
+    const files: AnalyzedFile[] = nodes.map((n) => ({
+      path: n.path,
+      language: 'TypeScript',
+      extension: '.ts',
+      lines: 10,
+      sizeBytes: 100,
+      imports: [],
+      symbols: [],
+    }));
+
+    const grouped = buildCytoscapeElements({ nodes, edges }, files, {
+      groupingThreshold: 1,
+      maxClusterSize: 1,
+      expandedFolders: new Set(),
+    });
+    const folderEdges = grouped.elements.filter((el) => el.classes === 'folder-edge');
+    const byTarget = new Map(
+      folderEdges.map((el) => [String((el.data as Record<string, unknown>).target), el.data as Record<string, unknown>])
+    );
+
+    assert.equal(byTarget.get('folder:pkgB')?.confidence, 'observed');
+    assert.equal(byTarget.get('folder:pkgB')?.edgeCount, 2);
+    assert.equal(byTarget.get('folder:pkgC')?.confidence, 'likely');
+    assert.equal(byTarget.get('folder:pkgC')?.edgeCount, 2);
+    assert.equal(byTarget.get('folder:pkgD')?.confidence, 'uncertain');
+    assert.equal(byTarget.get('folder:pkgD')?.edgeCount, 1);
+  });
+});

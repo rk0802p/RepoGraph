@@ -225,6 +225,7 @@ export function buildCytoscapeElements(
       const id = edge.id || `edge-${i}`;
       const relationType = edge.relationType || "IMPORTS";
       const resolutionMethod = edge.resolutionMethod || "ast_relative";
+      const confidence = edge.confidence || "observed";
 
       mix(id);
       mix(edge.source);
@@ -233,6 +234,7 @@ export function buildCytoscapeElements(
       mix(String(edge.startLine));
       mix(relationType);
       mix(resolutionMethod);
+      mix(confidence);
 
       edges[i] = {
         data: {
@@ -243,7 +245,7 @@ export function buildCytoscapeElements(
           startLine: edge.startLine,
           relationType,
           resolutionMethod,
-          confidence: edge.confidence || "observed",
+          confidence,
         },
         classes: resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
       };
@@ -361,11 +363,14 @@ export function buildCytoscapeElements(
 
     if (effSource === effTarget) continue;
 
+    const edgeConfidence = edge.confidence || "observed";
+
     if (srcExpanded && dstExpanded) {
       const id = edge.id || `edge-${i}`;
       mix(id);
       mix(effSource);
       mix(effTarget);
+      mix(edgeConfidence);
       elements.push({
         data: {
           id,
@@ -375,7 +380,7 @@ export function buildCytoscapeElements(
           startLine: edge.startLine,
           relationType: edge.relationType || "IMPORTS",
           resolutionMethod: edge.resolutionMethod || "ast_relative",
-          confidence: edge.confidence || "observed",
+          confidence: edgeConfidence,
         },
         classes: edge.resolutionMethod === "monorepo_workspace" ? "edge-cross-pkg" : "",
       });
@@ -385,9 +390,18 @@ export function buildCytoscapeElements(
       if (existingIdx !== undefined) {
         const prev = elements[existingIdx].data as Record<string, unknown>;
         prev.edgeCount = Number(prev.edgeCount ?? 1) + 1;
+        // Strongest certainty wins: observed > likely > uncertain
+        const prevConf = String(prev.confidence ?? "observed");
+        if (
+          edgeConfidence === "observed" ||
+          (edgeConfidence === "likely" && prevConf === "uncertain")
+        ) {
+          prev.confidence = edgeConfidence;
+        }
       } else {
         aggregatedEdgeIndex.set(aggKey, elements.length);
         mix(aggKey);
+        mix(edgeConfidence);
         elements.push({
           data: {
             id: `folderEdge:${aggKey}`,
@@ -395,7 +409,7 @@ export function buildCytoscapeElements(
             target: effTarget,
             relationType: "IMPORTS",
             resolutionMethod: "ast_relative",
-            confidence: "observed",
+            confidence: edgeConfidence,
             edgeCount: 1,
           },
           classes: "folder-edge",
@@ -439,7 +453,8 @@ export function areBuiltElementsEqual(
       da.source !== db.source ||
       da.target !== db.target ||
       da.relationType !== db.relationType ||
-      da.resolutionMethod !== db.resolutionMethod
+      da.resolutionMethod !== db.resolutionMethod ||
+      da.confidence !== db.confidence
     ) {
       return false;
     }
