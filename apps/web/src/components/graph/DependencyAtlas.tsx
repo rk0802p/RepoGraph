@@ -23,6 +23,7 @@ import {
   buildCytoscapeElements,
   FOLDER_GROUPING_THRESHOLD,
   groupNodesByAdaptiveFolders,
+  resolveAutoExpandTransition,
 } from "../../utils/graphElements";
 import {
   applyImpactHighlightsToCy,
@@ -161,6 +162,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
   );
   const prevExpandedRef = useRef<Set<string>>(new Set());
   const activeGraphRef = useRef<DependencyGraph | null>(null);
+  const lastAutoExpandedFileRef = useRef<string | null>(null);
+  const pendingFocusFileRef = useRef<string | null>(null);
 
   // Initialize Cytoscape only when the underlying graphData/files change
   useEffect(() => {
@@ -173,6 +176,8 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
 
     activeGraphRef.current = graphData;
     prevExpandedRef.current = new Set();
+    lastAutoExpandedFileRef.current = null;
+    pendingFocusFileRef.current = null;
     cyRef.current?.destroy();
 
     const canPerf = typeof performance !== "undefined" && typeof performance.mark === "function";
@@ -253,7 +258,21 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       {
         padding: 40,
         minReadableZoom: 0.75,
-        onProgress: setIsLayoutRunning,
+        onProgress: (running) => {
+          setIsLayoutRunning(running);
+          if (!running && pendingFocusFileRef.current && !cy.destroyed()) {
+            const focusPath = pendingFocusFileRef.current;
+            pendingFocusFileRef.current = null;
+            const targetNode = cy.getElementById(focusPath);
+            if (targetNode.length > 0) {
+              const targetZoom = Math.min(1.2, Math.max(cy.zoom(), 0.85));
+              cy.animate(
+                { center: { eles: targetNode }, zoom: targetZoom },
+                { duration: 350, queue: false }
+              );
+            }
+          }
+        },
         onFallback: ({ usedFallback }) => {
           setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
         },
@@ -300,7 +319,21 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       {
         padding: 40,
         minReadableZoom: 0.75,
-        onProgress: setIsLayoutRunning,
+        onProgress: (running) => {
+          setIsLayoutRunning(running);
+          if (!running && pendingFocusFileRef.current && !cy.destroyed()) {
+            const focusPath = pendingFocusFileRef.current;
+            pendingFocusFileRef.current = null;
+            const targetNode = cy.getElementById(focusPath);
+            if (targetNode.length > 0) {
+              const targetZoom = Math.min(1.2, Math.max(cy.zoom(), 0.85));
+              cy.animate(
+                { center: { eles: targetNode }, zoom: targetZoom },
+                { duration: 350, queue: false }
+              );
+            }
+          }
+        },
         onFallback: ({ usedFallback }) => {
           setUsedDagreFallback(activeAlgo === "dagre" && usedFallback);
         },
@@ -368,6 +401,27 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
     }
   }, [viewMode, elements]);
 
+  // Auto-expand collapsed folder only when selectedFile transitions to a new file
+  useEffect(() => {
+    const nextPath = selectedFile?.path ?? null;
+    const { nextHandledPath, folderToExpand } = resolveAutoExpandTransition(
+      lastAutoExpandedFileRef.current,
+      nextPath,
+      clusterMembership,
+      expandedFolders
+    );
+    lastAutoExpandedFileRef.current = nextHandledPath;
+    if (!folderToExpand || !nextPath) return;
+
+    pendingFocusFileRef.current = nextPath;
+    setExpandedFolders((prev) => {
+      if (prev.has(folderToExpand)) return prev;
+      const next = new Set(prev);
+      next.add(folderToExpand);
+      return next;
+    });
+  }, [selectedFile, clusterMembership, expandedFolders]);
+
   // Handle Layered Highlights: Selection & Change Impact Traversal
   useEffect(() => {
     const cy = cyRef.current;
@@ -394,7 +448,7 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
       )
     ) {
       const impactCluster = cy.elements(".impact-changed, .impact-direct, .impact-transitive");
-      if (impactCluster.length > 0) {
+      if (impactCluster.length > 0 && pendingFocusFileRef.current !== selectedFile?.path) {
         animateFitWithSafeZoom(cy, impactCluster, 85, 0.75, 400);
       }
 
@@ -422,7 +476,9 @@ export const DependencyAtlas: React.FC<DependencyAtlasProps> = ({
         incomingNodes.removeClass("dimmed").addClass("neighbor-incoming");
 
         const cluster = selectedNode.neighborhood().nodes().add(selectedNode);
-        animateFitWithSafeZoom(cy, cluster, 85, 0.75, 350);
+        if (pendingFocusFileRef.current !== selectedFile.path) {
+          animateFitWithSafeZoom(cy, cluster, 85, 0.75, 350);
+        }
       }
     }
   }, [impactReport, selectedFile, clusterMembership, expandedFolders, elementsSignature]);
