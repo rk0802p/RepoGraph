@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { parseAndValidateConfig } from '../src/config/index.js';
+import { parseAndValidateConfig, shouldAllowServerToken } from '../src/config/index.js';
 import { resolveRepository } from '../src/services/workspaceResolver.js';
 
 test('validates valid configuration without errors', () => {
@@ -573,4 +573,99 @@ test('Serverless mode hides local RepoGraph sample entry and rejects path "RepoG
     config.isServerless = origServerless;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('ALLOW_SERVER_TOKEN_FOR_ALL defaults to false and blocks GITHUB_TOKEN without REPOGRAPH_API_KEY', () => {
+  const { config: parsedCfg, result } = parseAndValidateConfig({
+    NODE_ENV: 'development',
+    GITHUB_TOKEN: 'ghp_local_dev_token',
+  });
+  assert.equal(result.valid, true);
+  assert.equal(parsedCfg.allowServerTokenForAll, false);
+  assert.equal(
+    shouldAllowServerToken({
+      isAuthenticatedCaller: false,
+      hasApiKey: Boolean(parsedCfg.apiKey),
+      allowServerTokenForAll: parsedCfg.allowServerTokenForAll,
+      isServerless: parsedCfg.isServerless,
+    }),
+    false
+  );
+});
+
+test('ALLOW_SERVER_TOKEN_FOR_ALL=true enables GITHUB_TOKEN in local non-serverless dev without REPOGRAPH_API_KEY', () => {
+  const { config: parsedCfg, result } = parseAndValidateConfig({
+    NODE_ENV: 'development',
+    GITHUB_TOKEN: 'ghp_local_dev_token',
+    ALLOW_SERVER_TOKEN_FOR_ALL: 'true',
+  });
+  assert.equal(result.valid, true);
+  assert.equal(parsedCfg.isServerless, false);
+  assert.equal(parsedCfg.allowServerTokenForAll, true);
+  assert.equal(
+    shouldAllowServerToken({
+      isAuthenticatedCaller: false,
+      hasApiKey: Boolean(parsedCfg.apiKey),
+      allowServerTokenForAll: parsedCfg.allowServerTokenForAll,
+      isServerless: parsedCfg.isServerless,
+    }),
+    true
+  );
+});
+
+test('ALLOW_SERVER_TOKEN_FOR_ALL=true is blocked and warns in serverless/Vercel without REPOGRAPH_API_KEY', () => {
+  const { config: parsedCfg, result } = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    VERCEL: '1',
+    VERCEL_URL: 'repograph-demo.vercel.app',
+    ALLOW_UNAUTHENTICATED_API: 'true',
+    GITHUB_TOKEN: 'ghp_accidental_token',
+    ALLOW_SERVER_TOKEN_FOR_ALL: 'true',
+  });
+  assert.equal(result.valid, true);
+  assert.equal(parsedCfg.isServerless, true);
+  assert.equal(parsedCfg.allowServerTokenForAll, false);
+  assert.ok(
+    result.warnings.some((w) => w.includes('ALLOW_SERVER_TOKEN_FOR_ALL=true is ignored in serverless')),
+    'Expected startup warning when ALLOW_SERVER_TOKEN_FOR_ALL=true is set in serverless without REPOGRAPH_API_KEY'
+  );
+  assert.equal(
+    shouldAllowServerToken({
+      isAuthenticatedCaller: false,
+      hasApiKey: Boolean(parsedCfg.apiKey),
+      allowServerTokenForAll: parsedCfg.allowServerTokenForAll,
+      isServerless: parsedCfg.isServerless,
+    }),
+    false
+  );
+});
+
+test('REPOGRAPH_API_KEY preserves authenticated token access and blocks unauthenticated callers', () => {
+  const { config: parsedCfg, result } = parseAndValidateConfig({
+    NODE_ENV: 'production',
+    VERCEL: '1',
+    VERCEL_URL: 'repograph-prod.vercel.app',
+    REPOGRAPH_API_KEY: 'prod-secret-key',
+    GITHUB_TOKEN: 'ghp_prod_token',
+    ALLOW_SERVER_TOKEN_FOR_ALL: 'true',
+  });
+  assert.equal(result.valid, true);
+  assert.equal(
+    shouldAllowServerToken({
+      isAuthenticatedCaller: true,
+      hasApiKey: Boolean(parsedCfg.apiKey),
+      allowServerTokenForAll: parsedCfg.allowServerTokenForAll,
+      isServerless: parsedCfg.isServerless,
+    }),
+    true
+  );
+  assert.equal(
+    shouldAllowServerToken({
+      isAuthenticatedCaller: false,
+      hasApiKey: Boolean(parsedCfg.apiKey),
+      allowServerTokenForAll: parsedCfg.allowServerTokenForAll,
+      isServerless: parsedCfg.isServerless,
+    }),
+    false
+  );
 });

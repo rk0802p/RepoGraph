@@ -225,6 +225,7 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 | `ALLOW_UNAUTHENTICATED_API` | `true` | Allows public demo UI without `REPOGRAPH_API_KEY` |
 | `TRUST_PROXY` | `1` (auto-default on Vercel) | Uses `X-Forwarded-For` for per-client rate limiting |
 | `GITHUB_TOKEN` | *(unset)* | Prevents private-repo token exposure in public demo |
+| `ALLOW_SERVER_TOKEN_FOR_ALL` | `false` *(or unset)* | Local-only opt-in to use `GITHUB_TOKEN` without `REPOGRAPH_API_KEY`; ignored on Vercel/serverless |
 | `MAX_FILE_COUNT` | `10000` default (`2000` AST cap auto-enforced on Vercel) | Caps tarball/scan files; serverless AST analysis is auto-capped at `2000` files |
 
 #### Deploying to Vercel
