@@ -295,6 +295,14 @@ export function getGraphStyles(
       },
     },
     {
+      selector: 'edge[confidence = "likely"], edge[confidence = "uncertain"]',
+      style: {
+        "line-style": "dashed",
+        "line-dash-pattern": [4, 4],
+        opacity: 0.7,
+      },
+    },
+    {
       selector: "edge:selected, edge.edge-outgoing",
       style: {
         "line-color": p.edgeOutgoing,

@@ -561,6 +561,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   const matchingResolved = selectedFile.resolvedImports.find(
                     (ri) => ri.resolvedPath === depPath
                   );
+                  const graphEdge = analysis?.graph.edges.find(
+                    (e) => e.source === selectedFile.path && e.target === depPath
+                  );
+                  const confidence =
+                    graphEdge?.confidence ??
+                    (matchingResolved?.isDynamic ? "likely" : "observed");
                   const isCrossPackage =
                     matchingResolved?.resolutionMethod === "monorepo_workspace";
 
@@ -569,6 +575,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       <div className="dep-item-body">
                         <div className="dep-item-header">
                           <span className="dep-name font-mono">{getFileName(depPath)}</span>
+                          <span
+                            className={`confidence-badge ${confidence} font-mono`}
+                            title={
+                              confidence === "likely"
+                                ? "Inferred or dynamic dependency"
+                                : "Statically observed dependency"
+                            }
+                          >
+                            {confidence}
+                          </span>
                           {isCrossPackage && (
                             <span className="workspace-pkg-badge font-mono">
                               Workspace Package
@@ -607,22 +623,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <p className="empty-tab-text">No other files in this repository import this file.</p>
             ) : (
               <ul className="deps-list">
-                {dependents.map((depFile) => (
-                  <li key={depFile.path} className="dep-item">
-                    <div className="dep-item-body">
-                      <span className="dep-name font-mono">{getFileName(depFile.path)}</span>
-                      <span className="dep-path font-mono">{depFile.path}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="jump-btn font-mono"
-                      onClick={() => onSelectFile(depFile)}
-                      title="Jump to this dependent in atlas"
-                    >
-                      Jump <ArrowDownRight size={12} />
-                    </button>
-                  </li>
-                ))}
+                {dependents.map((depFile) => {
+                  const incomingEdge = analysis?.graph.edges.find(
+                    (e) => e.source === depFile.path && e.target === selectedFile.path
+                  );
+                  const confidence = incomingEdge?.confidence ?? "observed";
+
+                  return (
+                    <li key={depFile.path} className="dep-item">
+                      <div className="dep-item-body">
+                        <div className="dep-item-header">
+                          <span className="dep-name font-mono">{getFileName(depFile.path)}</span>
+                          <span
+                            className={`confidence-badge ${confidence} font-mono`}
+                            title={
+                              confidence === "likely"
+                                ? "Inferred or dynamic dependent"
+                                : "Statically observed dependent"
+                            }
+                          >
+                            {confidence}
+                          </span>
+                        </div>
+                        <span className="dep-path font-mono">{depFile.path}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="jump-btn font-mono"
+                        onClick={() => onSelectFile(depFile)}
+                        title="Jump to this dependent in atlas"
+                      >
+                        Jump <ArrowDownRight size={12} />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -758,9 +793,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <li key={item.path} className={`impact-chain-item ${isCurrentSelected ? "active-item" : ""}`}>
                       <div className="impact-item-header">
                         <span className="impact-file-name font-mono">{getFileName(item.path)}</span>
-                        <span className={`impact-distance-badge ${item.relationship} font-mono`}>
-                          {item.relationship === "direct" ? "Direct (1)" : `Transitive (${item.distance})`}
-                        </span>
+                        <div className="impact-item-badges">
+                          {item.confidence && (
+                            <span
+                              className={`confidence-badge ${item.confidence} font-mono`}
+                              title={
+                                item.confidence === "likely"
+                                  ? "Path includes inferred or dynamic link"
+                                  : "Statically observed impact path"
+                              }
+                            >
+                              {item.confidence}
+                            </span>
+                          )}
+                          <span className={`impact-distance-badge ${item.relationship} font-mono`}>
+                            {item.relationship === "direct" ? "Direct (1)" : `Transitive (${item.distance})`}
+                          </span>
+                        </div>
                       </div>
                       <span className="impact-chain-path font-mono">{item.path}</span>
                       <div className="impact-chain-breadcrumbs font-mono">
