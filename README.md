@@ -165,23 +165,45 @@ Open your browser at **[http://localhost:5173](http://localhost:5173)**.
 
 ## 5. API Reference
 
-All routes are mounted under `/api`:
+All 20 routes are mounted under `/api`:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Service health status, uptime, and timestamp |
+| `GET` | `/api/health` | Service health status, uptime, and serverless mode flag |
 | `GET` | `/api/repositories` | List all discovered and registered repositories |
 | `POST` | `/api/repositories` | Register a new repository snapshot |
-| `GET` | `/api/repositories/:id` | Get repository details and revision statistics |
-| `POST` | `/api/repositories/:id/index` | Queue background indexing for a commit/branch |
 | `POST` | `/api/repositories/scan` | Scan physical directory for supported source files |
-| `POST` | `/api/repositories/analyze` | Parse AST with Tree-sitter & generate dependency graph |
+| `POST` | `/api/repositories/analyze` | Parse AST & generate dependency graph |
+| `POST` | `/api/repositories/clone-analyze` | Clone/fetch a public or authorized GitHub repository and analyze it |
 | `POST` | `/api/repositories/impact` | Perform reverse dependency BFS change-impact analysis |
+| `GET` | `/api/repositories/:id` | Get repository details and revision statistics |
+| `POST` | `/api/repositories/:id/index` | Trigger synchronous repository indexing for a commit/branch |
+| `GET` | `/api/repositories/:id/snapshots` | List stored analysis snapshots for a repository |
+| `GET` | `/api/repositories/:id/snapshots/:scanId` | Retrieve a specific stored analysis snapshot |
+| `GET` | `/api/repositories/:id/file` | Preview safe source code with line counts & containment checks |
 | `GET` | `/api/repositories/:id/graph` | Retrieve bounded graph neighborhood for symbol/file |
 | `GET` | `/api/repositories/:id/search` | Search symbols, identifiers, and source code on disk |
 | `POST` | `/api/repositories/:id/ask` | Evidence-grounded Q&A with verified file/line citations |
-| `POST` | `/api/repositories/:id/impact-analysis` | Submit Git diff and retrieve downstream impact report |
-| `GET` | `/api/repositories/:id/file` | Preview safe source code with line counts & containment checks |
+| `POST` | `/api/repositories/:id/impact-analysis` | Submit Git diff or file path and retrieve downstream impact report |
+| `POST` | `/api/repositories/:id/impact-reports` | Save a `ChangeImpactReport` snapshot for a repository |
+| `GET` | `/api/repositories/:id/impact-reports` | List saved impact reports for a repository |
+| `GET` | `/api/repositories/:id/diagnostics` | Return circular dependency cycles, orphan modules, and hub centrality metrics |
+| `POST` | `/api/repositories/:id/context` | Return a token-budgeted, citation-grounded context pack for AI coding agents |
+
+---
+
+### Known Limitations
+
+- **Go import resolution:**
+  - Internal package imports emit file-level edges marked `likely` (`heuristic`), rather than `observed`.
+  - Platform-suffixed files (such as `foo_linux.go` and `foo_windows.go`) all receive edges.
+  - Only `//go:build ignore` and `// +build ignore` build tags are skipped; other OS/arch build constraints are not evaluated.
+  - File-level edges are capped at `50` per import (in sorted path order; exceeding this records a notice in `analysis.limitations`).
+- **Python relative imports:**
+  - `from .pkg import sub` links to `pkg` (`pkg.py` or `pkg/__init__.py`) only, not `pkg/sub.py`.
+  - A name that is both a module and a symbol resolves to the module (`observed`) rather than falling back to `__init__.py`.
+- **TypeScript parser parity:**
+  - Decorators placed on a separate line between `export` and `class` may produce different symbol start lines or attachment between Tree-sitter (local) and the TypeScript Compiler API fallback (Vercel).
 
 ---
 
