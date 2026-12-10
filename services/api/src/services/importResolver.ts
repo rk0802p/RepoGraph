@@ -398,35 +398,10 @@ function resolveWorkspaceSubpath(
   return null;
 }
 
-function resolvePythonImport(
-  importingFilePath: string,
-  specifier: string,
+function resolvePythonModuleCandidate(
+  candidateBase: string,
   filesByPath: Set<string>
 ): string | null {
-  const leadingDotsMatch = specifier.match(/^(\.+)(.*)$/);
-  let baseDir = "";
-  let modulePart = specifier;
-
-  if (leadingDotsMatch) {
-    const dots = leadingDotsMatch[1].length;
-    modulePart = leadingDotsMatch[2];
-    baseDir = path.posix.dirname(normalizePath(importingFilePath));
-    if (baseDir === ".") baseDir = "";
-    for (let i = 1; i < dots; i += 1) {
-      const parent = path.posix.dirname(baseDir);
-      baseDir = parent === "." ? "" : parent;
-    }
-  }
-
-  const relModulePath = modulePart ? modulePart.replace(/\./g, "/") : "";
-  const candidateBase = normalizePath(
-    baseDir
-      ? relModulePath
-        ? path.posix.join(baseDir, relModulePath)
-        : baseDir
-      : relModulePath
-  );
-
   if (!candidateBase) {
     return null;
   }
@@ -441,6 +416,148 @@ function resolvePythonImport(
   }
 
   return null;
+}
+
+function resolvePythonImportsForItem(
+  importingFilePath: string,
+  item: CodeImport,
+  filesByPath: Set<string>
+): ResolvedImport[] {
+  const normalizedImportingPath = normalizePath(importingFilePath);
+  const leadingDotsMatch = item.source.match(/^(\.+)(.*)$/);
+
+  if (!leadingDotsMatch) {
+    // Absolute Python import: preserve existing behavior
+    const relModulePath = item.source.replace(/\./g, "/");
+    const candidateBase = normalizePath(relModulePath);
+    const resolved = resolvePythonModuleCandidate(candidateBase, filesByPath);
+    if (resolved) {
+      return [
+        {
+          ...item,
+          resolvedPath: resolved,
+          resolutionMethod: "ast_relative",
+        },
+      ];
+    }
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "external_package",
+      },
+    ];
+  }
+
+  const dots = leadingDotsMatch[1].length;
+  const modulePart = leadingDotsMatch[2];
+  const importingDir = path.posix.dirname(normalizedImportingPath);
+  const dirSegments =
+    importingDir === "." || importingDir === "" ? [] : importingDir.split("/");
+  const upLevels = dots - 1;
+
+  // Dot count goes above the repo root -> no edge, do not throw
+  if (upLevels > dirSegments.length) {
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "unresolved",
+      },
+    ];
+  }
+
+  const baseDir = dirSegments.slice(0, dirSegments.length - upLevels).join("/");
+
+  // Relative import with an explicit module path: e.g. `from .pkg import y` or `from .mod import a as b`
+  if (modulePart) {
+    const relModulePath = modulePart.replace(/\./g, "/");
+    const candidateBase = normalizePath(
+      baseDir ? path.posix.join(baseDir, relModulePath) : relModulePath
+    );
+    const resolved = resolvePythonModuleCandidate(candidateBase, filesByPath);
+    if (resolved) {
+      return [
+        {
+          ...item,
+          resolvedPath: resolved,
+          resolutionMethod: "ast_relative",
+          confidence: "observed",
+        },
+      ];
+    }
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "unresolved",
+      },
+    ];
+  }
+
+  // Relative import without module path: e.g. `from . import x`, `from .. import z`, `from . import (a, b)`
+  const packageInitPath = normalizePath(
+    baseDir ? path.posix.join(baseDir, "__init__.py") : "__init__.py"
+  );
+  const canFallbackToInit =
+    Boolean(packageInitPath) &&
+    packageInitPath !== normalizedImportingPath &&
+    filesByPath.has(packageInitPath);
+
+  const importedNames = item.importedNames ?? [];
+  if (importedNames.length === 0) {
+    // e.g. `from . import *`
+    if (canFallbackToInit) {
+      return [
+        {
+          ...item,
+          resolvedPath: packageInitPath,
+          resolutionMethod: "ast_relative",
+          confidence: "observed",
+        },
+      ];
+    }
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "unresolved",
+      },
+    ];
+  }
+
+  return importedNames.map((name) => {
+    const candidateBase = normalizePath(
+      baseDir ? path.posix.join(baseDir, name) : name
+    );
+    const directTarget = resolvePythonModuleCandidate(candidateBase, filesByPath);
+    if (directTarget) {
+      return {
+        ...item,
+        importedNames: [name],
+        resolvedPath: directTarget,
+        resolutionMethod: "ast_relative",
+        confidence: "observed",
+      };
+    }
+
+    if (canFallbackToInit) {
+      return {
+        ...item,
+        importedNames: [name],
+        resolvedPath: packageInitPath,
+        resolutionMethod: "heuristic",
+        confidence: "likely",
+      };
+    }
+
+    return {
+      ...item,
+      importedNames: [name],
+      resolvedPath: null,
+      resolutionMethod: "unresolved",
+    };
+  });
 }
 
 export function resolveImports(
@@ -463,29 +580,10 @@ export function resolveImports(
         )
       : null;
 
-  return imports.map((item) => {
+  return imports.flatMap((item) => {
     // 0. Python module & relative imports (.py)
     if (importingFile.extension === ".py") {
-      const pyResolved = resolvePythonImport(importingFile.path, item.source, filesByPath);
-      if (pyResolved) {
-        return {
-          ...item,
-          resolvedPath: pyResolved,
-          resolutionMethod: "ast_relative",
-        };
-      }
-      if (item.source.startsWith(".")) {
-        return {
-          ...item,
-          resolvedPath: null,
-          resolutionMethod: "unresolved",
-        };
-      }
-      return {
-        ...item,
-        resolvedPath: null,
-        resolutionMethod: "external_package",
-      };
+      return resolvePythonImportsForItem(importingFile.path, item, filesByPath);
     }
 
     // 1. Relative imports

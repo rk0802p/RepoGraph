@@ -67,11 +67,21 @@ export function createPythonParserAdapter(): LanguageParserAdapter {
           continue;
         }
 
-        // Imports: `from pkg.sub import a, b as c`
+        // Imports: `from pkg.sub import a, b as c` (including parenthesized multi-line)
         const fromMatch = trimmed.match(/^from\s+(\S+)\s+import\s+(.+)$/);
         if (fromMatch) {
           const modSource = fromMatch[1].trim();
-          const importedNames = fromMatch[2]
+          let importClause = fromMatch[2].replace(/#.*$/, '');
+          if (importClause.includes('(') && !importClause.includes(')')) {
+            for (let j = i + 1; j < Math.min(lines.length, i + 30); j += 1) {
+              importClause += ' ' + lines[j].replace(/#.*$/, '').trim();
+              if (lines[j].includes(')')) {
+                i = j;
+                break;
+              }
+            }
+          }
+          const importedNames = importClause
             .replace(/[()]/g, '')
             .split(',')
             .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
