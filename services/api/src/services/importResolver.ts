@@ -43,14 +43,45 @@ export interface ResolvedTsConfig {
 
 export type TsConfigCache = Map<string, ResolvedTsConfig | null>;
 
+export interface GoReplaceEntry {
+  from: string;
+  targetDir: string; // POSIX relative path from repo root
+}
+
+export interface ParsedGoMod {
+  dir: string; // POSIX relative path from repo root ("" for root)
+  modulePath: string;
+  replaces: GoReplaceEntry[];
+}
+
+export type GoModCache = Map<string, ParsedGoMod | null>;
+
+export interface GoFileMeta {
+  ignored: boolean;
+  packageName: string | null;
+}
+
+export type GoFileMetaCache = Map<string, GoFileMeta | null>;
+
 export interface ResolveImportsOptions {
   rootDirectory?: string;
   filesByPath?: Set<string>;
   tsconfigCache?: TsConfigCache;
+  goModCache?: GoModCache;
+  goFileMetaCache?: GoFileMetaCache;
+  onLimitation?: (message: string) => void;
 }
 
 export function createTsConfigCache(): TsConfigCache {
   return new Map<string, ResolvedTsConfig | null>();
+}
+
+export function createGoModCache(): GoModCache {
+  return new Map<string, ParsedGoMod | null>();
+}
+
+export function createGoFileMetaCache(): GoFileMetaCache {
+  return new Map<string, GoFileMeta | null>();
 }
 
 function normalizePath(filePath: string): string {
@@ -560,6 +591,376 @@ function resolvePythonImportsForItem(
   });
 }
 
+const MAX_GO_PACKAGE_EDGES = 50;
+
+function stripGoModLineComment(line: string): string {
+  return line.replace(/(?:^|\s+)\/\/.*$/, "").trim();
+}
+
+function parseGoMod(
+  raw: string,
+  goModDir: string,
+  rootDirectory: string
+): ParsedGoMod | null {
+  let modulePath = "";
+  const replaces: GoReplaceEntry[] = [];
+  let inReplaceBlock = false;
+  const resolvedRoot = path.resolve(rootDirectory);
+  const goModAbsDir = goModDir
+    ? path.resolve(resolvedRoot, goModDir)
+    : resolvedRoot;
+
+  const tryAddReplace = (body: string): void => {
+    const arrowIdx = body.indexOf("=>");
+    if (arrowIdx === -1) return;
+    const leftParts = body.slice(0, arrowIdx).trim().split(/\s+/);
+    const rightParts = body.slice(arrowIdx + 2).trim().split(/\s+/);
+    const fromMod = leftParts[0]?.replace(/^["`]|["`]$/g, "") ?? "";
+    const toTarget = rightParts[0]?.replace(/^["`]|["`]$/g, "") ?? "";
+    if (!fromMod || !toTarget) return;
+
+    const isLocalPath =
+      toTarget === "." ||
+      toTarget === ".." ||
+      toTarget.startsWith("./") ||
+      toTarget.startsWith("../") ||
+      path.isAbsolute(toTarget);
+    if (!isLocalPath) return;
+
+    const resolvedTarget = path.resolve(goModAbsDir, toTarget);
+    const relToRoot = path.relative(resolvedRoot, resolvedTarget);
+    if (
+      relToRoot === ".." ||
+      relToRoot.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relToRoot)
+    ) {
+      return;
+    }
+
+    replaces.push({
+      from: fromMod,
+      targetDir: normalizePath(relToRoot),
+    });
+  };
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const clean = stripGoModLineComment(rawLine);
+    if (!clean) continue;
+
+    if (inReplaceBlock) {
+      if (clean.startsWith(")")) {
+        inReplaceBlock = false;
+        continue;
+      }
+      tryAddReplace(clean);
+      continue;
+    }
+
+    if (/^replace\s*\($/.test(clean)) {
+      inReplaceBlock = true;
+      continue;
+    }
+
+    const modMatch = clean.match(/^module\s+(?:"([^"]+)"|`([^`]+)`|(\S+))$/);
+    if (modMatch) {
+      modulePath = (modMatch[1] ?? modMatch[2] ?? modMatch[3] ?? "").trim();
+      continue;
+    }
+
+    const replaceMatch = clean.match(/^replace\s+(.+)$/);
+    if (replaceMatch) {
+      tryAddReplace(replaceMatch[1]);
+    }
+  }
+
+  if (!modulePath && replaces.length === 0) {
+    return null;
+  }
+
+  return {
+    dir: goModDir,
+    modulePath,
+    replaces,
+  };
+}
+
+function findNearestGoMod(
+  importingFilePath: string,
+  rootDirectory: string | undefined,
+  cache: GoModCache
+): ParsedGoMod | null {
+  if (!rootDirectory) {
+    return null;
+  }
+
+  let currentDir = path.posix.dirname(normalizePath(importingFilePath));
+  if (currentDir === ".") currentDir = "";
+
+  while (true) {
+    if (cache.has(currentDir)) {
+      const cached = cache.get(currentDir);
+      if (cached) return cached;
+    } else {
+      const goModPath = currentDir
+        ? path.join(rootDirectory, currentDir, "go.mod")
+        : path.join(rootDirectory, "go.mod");
+
+      if (existsSync(goModPath)) {
+        try {
+          const raw = readFileSync(goModPath, "utf8");
+          const parsed = parseGoMod(raw, currentDir, rootDirectory);
+          cache.set(currentDir, parsed);
+          if (parsed) return parsed;
+        } catch {
+          cache.set(currentDir, null);
+        }
+      } else {
+        cache.set(currentDir, null);
+      }
+    }
+
+    if (currentDir === "") break;
+    const parent = path.posix.dirname(currentDir);
+    currentDir = parent === "." ? "" : parent;
+  }
+
+  return null;
+}
+
+function readGoFileMeta(
+  filePath: string,
+  rootDirectory: string | undefined,
+  cache: GoFileMetaCache
+): GoFileMeta | null {
+  if (!rootDirectory) {
+    return null;
+  }
+  if (cache.has(filePath)) {
+    return cache.get(filePath) ?? null;
+  }
+
+  const fullPath = path.resolve(rootDirectory, filePath);
+  if (!existsSync(fullPath)) {
+    cache.set(filePath, null);
+    return null;
+  }
+
+  try {
+    const raw = readFileSync(fullPath, "utf8");
+    let ignored = false;
+    let packageName: string | null = null;
+    let inBlockComment = false;
+
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+
+      if (inBlockComment) {
+        if (trimmed.includes("*/")) {
+          inBlockComment = false;
+        }
+        continue;
+      }
+
+      if (trimmed.startsWith("/*")) {
+        if (!trimmed.includes("*/")) {
+          inBlockComment = true;
+        }
+        continue;
+      }
+
+      if (trimmed.startsWith("//")) {
+        if (
+          /^\/\/go:build\s+ignore(?:\s|$)/.test(trimmed) ||
+          /^\/\/\s*\+build\s+.*\bignore\b/.test(trimmed)
+        ) {
+          ignored = true;
+        }
+        continue;
+      }
+
+      const pkgMatch = trimmed.match(/^package\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
+      if (pkgMatch) {
+        packageName = pkgMatch[1];
+      }
+      break;
+    }
+
+    const meta: GoFileMeta = { ignored, packageName };
+    cache.set(filePath, meta);
+    return meta;
+  } catch {
+    cache.set(filePath, null);
+    return null;
+  }
+}
+
+function resolveGoImportsForItem(
+  importingFilePath: string,
+  item: CodeImport,
+  filesByPath: Set<string>,
+  goMod: ParsedGoMod | null,
+  rootDirectory: string | undefined,
+  goFileMetaCache: GoFileMetaCache,
+  onLimitation?: (message: string) => void
+): ResolvedImport[] {
+  const normalizedImportingPath = normalizePath(importingFilePath);
+  const specifier = item.source;
+
+  let targetDir: string | null = null;
+
+  if (specifier.startsWith(".")) {
+    const importingDir = path.posix.dirname(normalizedImportingPath);
+    const joined = normalizePath(
+      path.posix.join(importingDir === "." ? "" : importingDir, specifier)
+    );
+    if (joined && !joined.startsWith("..")) {
+      targetDir = joined;
+    }
+  } else if (goMod) {
+    const candidates: Array<{
+      prefix: string;
+      targetDir: string;
+      isReplace: boolean;
+    }> = [
+      ...goMod.replaces.map((r) => ({
+        prefix: r.from,
+        targetDir: r.targetDir,
+        isReplace: true,
+      })),
+      ...(goMod.modulePath
+        ? [
+            {
+              prefix: goMod.modulePath,
+              targetDir: goMod.dir,
+              isReplace: false,
+            },
+          ]
+        : []),
+    ];
+
+    const matching = candidates
+      .filter(
+        (c) =>
+          c.prefix.length > 0 &&
+          (specifier === c.prefix || specifier.startsWith(`${c.prefix}/`))
+      )
+      .sort((a, b) => {
+        if (b.prefix.length !== a.prefix.length) {
+          return b.prefix.length - a.prefix.length;
+        }
+        if (a.isReplace !== b.isReplace) {
+          return a.isReplace ? -1 : 1;
+        }
+        return 0;
+      });
+
+    const best = matching[0];
+    if (best) {
+      const subPath = specifier.slice(best.prefix.length).replace(/^\/+/, "");
+      targetDir = normalizePath(
+        best.targetDir
+          ? subPath
+            ? path.posix.join(best.targetDir, subPath)
+            : best.targetDir
+          : subPath
+      );
+    }
+  }
+
+  if (targetDir === null) {
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "external_package",
+      },
+    ];
+  }
+
+  const rawCandidates: Array<{ filePath: string; packageName: string | null }> =
+    [];
+  for (const filePath of filesByPath) {
+    if (
+      filePath === normalizedImportingPath ||
+      !filePath.endsWith(".go") ||
+      filePath.endsWith("_test.go")
+    ) {
+      continue;
+    }
+    const dir = path.posix.dirname(filePath);
+    const normalizedDir = dir === "." ? "" : dir;
+    if (normalizedDir !== targetDir) {
+      continue;
+    }
+
+    const meta = readGoFileMeta(filePath, rootDirectory, goFileMetaCache);
+    if (meta?.ignored) {
+      continue;
+    }
+    rawCandidates.push({
+      filePath,
+      packageName: meta?.packageName ?? null,
+    });
+  }
+
+  const pkgCounts = new Map<string, number>();
+  for (const cand of rawCandidates) {
+    if (cand.packageName) {
+      pkgCounts.set(cand.packageName, (pkgCounts.get(cand.packageName) ?? 0) + 1);
+    }
+  }
+
+  let dominantPackage: string | null = null;
+  if (pkgCounts.size > 0) {
+    const dirBase = targetDir ? path.posix.basename(targetDir) : "";
+    let bestCount = -1;
+    for (const [pkgName, count] of pkgCounts.entries()) {
+      if (
+        count > bestCount ||
+        (count === bestCount && pkgName === dirBase)
+      ) {
+        bestCount = count;
+        dominantPackage = pkgName;
+      }
+    }
+  }
+
+  let targetPaths = rawCandidates
+    .filter(
+      (cand) =>
+        dominantPackage === null ||
+        cand.packageName === null ||
+        cand.packageName === dominantPackage
+    )
+    .map((cand) => cand.filePath)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  if (targetPaths.length === 0) {
+    return [
+      {
+        ...item,
+        resolvedPath: null,
+        resolutionMethod: "unresolved",
+      },
+    ];
+  }
+
+  if (targetPaths.length > MAX_GO_PACKAGE_EDGES) {
+    onLimitation?.(
+      `Go import "${item.source}" matched ${targetPaths.length} files in "${targetDir || "."}"; capped at ${MAX_GO_PACKAGE_EDGES} edges.`
+    );
+    targetPaths = targetPaths.slice(0, MAX_GO_PACKAGE_EDGES);
+  }
+
+  return targetPaths.map((resolvedPath) => ({
+    ...item,
+    resolvedPath,
+    resolutionMethod: "heuristic",
+    confidence: "likely",
+  }));
+}
+
 export function resolveImports(
   importingFile: SourceFile,
   imports: CodeImport[],
@@ -580,10 +981,35 @@ export function resolveImports(
         )
       : null;
 
+  const goMod =
+    importingFile.extension === ".go" && options?.rootDirectory !== undefined
+      ? findNearestGoMod(
+          importingFile.path,
+          options.rootDirectory,
+          options.goModCache ?? createGoModCache()
+        )
+      : null;
+
+  const goFileMetaCache =
+    options?.goFileMetaCache ?? createGoFileMetaCache();
+
   return imports.flatMap((item) => {
     // 0. Python module & relative imports (.py)
     if (importingFile.extension === ".py") {
       return resolvePythonImportsForItem(importingFile.path, item, filesByPath);
+    }
+
+    // 0b. Go internal package imports (.go)
+    if (importingFile.extension === ".go") {
+      return resolveGoImportsForItem(
+        importingFile.path,
+        item,
+        filesByPath,
+        goMod,
+        options?.rootDirectory,
+        goFileMetaCache,
+        options?.onLimitation
+      );
     }
 
     // 1. Relative imports

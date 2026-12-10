@@ -210,7 +210,7 @@ export function createGoParserAdapter(): LanguageParserAdapter {
           continue;
         }
 
-        if (/^import\s*\($/.test(trimmed)) {
+        if (/^import\s*\(\s*(?:\/\/.*)?$/.test(trimmed)) {
           inImportBlock = true;
           continue;
         }

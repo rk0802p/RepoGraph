@@ -1,0 +1,3 @@
+package localpkg
+
+func Shadowed() {}
