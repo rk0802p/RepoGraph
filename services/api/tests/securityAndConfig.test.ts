@@ -55,48 +55,10 @@ test('detects invalid limit bounds and non-integer values', () => {
   assert.ok(excessResult.errors.some((e) => e.includes('MAX_SCAN_DEPTH')));
 });
 
-test('enforces explicit DATABASE_URL and rejects default password in production mode', () => {
-  const { result } = parseAndValidateConfig({
-    NODE_ENV: 'production',
-    DATABASE_URL: 'postgresql://repograph:repograph_secret@localhost:5432/repograph_db',
-    CORS_ORIGIN: 'https://app.repograph.io',
-  });
-  assert.equal(result.valid, false);
-  assert.ok(result.errors.some((e) => e.includes('cannot use known local development credentials')));
-});
-
-test('allows stateless production configuration without DATABASE_URL when REQUIRE_DATABASE is not true', () => {
-  const { config: parsedProd, result } = parseAndValidateConfig({
-    NODE_ENV: 'production',
-    VERCEL: '1',
-    VERCEL_URL: 'repograph-demo.vercel.app',
-    GITHUB_TOKEN: 'ghp_test_token',
-    REPOGRAPH_API_KEY: 'prod-secret-key',
-  });
-  assert.equal(result.valid, true);
-  assert.equal(result.errors.length, 0);
-  assert.equal(parsedProd.isServerless, true);
-  assert.equal(parsedProd.corsOrigin, 'https://repograph-demo.vercel.app');
-  assert.equal(parsedProd.githubToken, 'ghp_test_token');
-  assert.ok(result.warnings.some((w) => w.includes('stateless')));
-});
-
-test('requires explicit DATABASE_URL when REQUIRE_DATABASE=true in production mode', () => {
-  const { result } = parseAndValidateConfig({
-    NODE_ENV: 'production',
-    REQUIRE_DATABASE: 'true',
-    CORS_ORIGIN: 'https://app.repograph.io',
-    DATABASE_URL: '',
-  });
-  assert.equal(result.valid, false);
-  assert.ok(result.errors.some((e) => e.includes('DATABASE_URL must be explicitly configured in production')));
-});
-
 test('rejects wildcard CORS in production mode', () => {
   const { result } = parseAndValidateConfig({
     NODE_ENV: 'production',
     CORS_ORIGIN: '*',
-    DATABASE_URL: 'postgresql://prod_user:strong_prod_pass@db.internal:5432/repograph',
   });
   assert.equal(result.valid, false);
   assert.ok(result.errors.some((e) => e.includes('CORS_ORIGIN cannot be set to wildcard')));
@@ -106,8 +68,6 @@ test('accepts valid production configuration with secure credentials and comma-s
   const { config: parsedProd, result } = parseAndValidateConfig({
     NODE_ENV: 'production',
     CORS_ORIGIN: 'https://repograph.internal, https://admin.repograph.internal',
-    DATABASE_URL: 'postgresql://prod_user:strong_prod_pass@db.internal:5432/repograph_prod',
-    REDIS_URL: 'redis://redis.internal:6379',
     REPOGRAPH_API_KEY: 'prod-secret-key',
   });
   assert.equal(result.valid, true);

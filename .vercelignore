@@ -1,9 +1,6 @@
 qa-artifacts/
 docs/
-database/
-services/worker/
 scripts/
-docker-compose.yml
 .vscode/
 coverage/
 *.log

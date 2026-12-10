@@ -7,8 +7,6 @@
 [![Express](https://img.shields.io/badge/Express-4.21-lightgrey.svg)](https://expressjs.com/)
 [![Tree--sitter](https://img.shields.io/badge/Parser-Tree--sitter-green.svg)](https://tree-sitter.github.io/)
 [![Cytoscape.js](https://img.shields.io/badge/Visualization-Cytoscape.js-orange.svg)](https://js.cytoscape.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-336791.svg)](https://github.com/pgvector/pgvector)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](https://www.docker.com/)
 
 **RepoGraph** is an open-source developer tool that turns an unfamiliar codebase into an explorable map of its structure, behavior, and relationships. It combines **Tree-sitter AST static code analysis**, **interactive dependency graphs**, **code search**, and **change-impact analysis** to help engineers understand how a repository works and estimate what could break when code changes.
 
@@ -40,26 +38,11 @@
                                  +-----------------------------+
                                  |    Node.js / Express API    |
                                  |    (services/api)           |
-                                 |  - Tree-sitter AST Parser   |
+                                 |  - Tree-sitter / TS Parser  |
                                  |  - BFS Dependency Traverser |
-                                 |  - Modular Express Routes   |
-                                 +-------+-------------+-------+
-                                         |             |
-                     +-------------------+             +------------------+
-                     v                                                    v
-       +----------------------------+                       +----------------------------+
-       |   PostgreSQL 16 + pgvector |                       |       Redis 7 Cache        |
-       |  - Repositories & Revisions|                       |  - Background Job Queue    |
-       |  - Files & Symbols (AST)   |                       |  - Invalidation Pub/Sub    |
-       |  - Edges & Relationships   |                       +--------------+-------------+
-       |  - Code Embeddings (HNSW)  |                                      |
-       +--------------^-------------+                                      v
-                      |                             +------------------------------------+
-                      +-----------------------------+  Background Analysis Workers       |
-                                                    |  (services/worker)                 |
-                                                    |  - High-concurrency embeddings     |
-                                                    |  - Heavy batch chunking            |
-                                                    +------------------------------------+
+                                 |  - In-Memory Snapshot &     |
+                                 |    Lexical Search Index     |
+                                 +-----------------------------+
 ```
 
 ---
@@ -83,28 +66,23 @@ repograph/
 │       │   └── api.ts           # Typed API client connecting to backend
 │       └── vite.config.ts       # Code-split bundler with API reverse-proxy
 ├── services/
-│   ├── api/                     # Node.js + Express REST API & Code Intelligence
-│   │   ├── src/
-│   │   │   ├── services/        # Core static analysis & graph services
-│   │   │   │   ├── codeParser.ts        # Tree-sitter AST syntax parser
-│   │   │   │   ├── repositoryScanner.ts # File discovery & filter engine
-│   │   │   │   ├── importResolver.ts    # Path & index import resolution
-│   │   │   │   ├── repositoryAnalyzer.ts# Pipeline orchestrator
-│   │   │   │   ├── dependencyGraph.ts   # Directed graph construction
-│   │   │   │   ├── impactAnalyzer.ts    # Reverse BFS change-impact engine
-│   │   │   │   └── workspaceResolver.ts # Multi-root directory discovery
-│   │   │   ├── routes/          # Health, repositories, graph, search, analysis
-│   │   │   ├── middleware/      # Request logging & error handling
-│   │   │   ├── app.ts           # Express application setup
-│   │   │   └── index.ts         # Bootstrap & graceful shutdown
-│   │   └── tests/               # Unit and integration test suites
-│   └── worker/                  # Background worker scaffold
+│   └── api/                     # Node.js + Express REST API & Code Intelligence
+│       ├── src/
+│       │   ├── services/        # Core static analysis & graph services
+│       │   │   ├── codeParser.ts        # Tree-sitter AST syntax parser
+│       │   │   ├── repositoryScanner.ts # File discovery & filter engine
+│       │   │   ├── importResolver.ts    # Path & index import resolution
+│       │   │   ├── repositoryAnalyzer.ts# Pipeline orchestrator
+│       │   │   ├── dependencyGraph.ts   # Directed graph construction
+│       │   │   ├── impactAnalyzer.ts    # Reverse BFS change-impact engine
+│       │   │   └── workspaceResolver.ts # Multi-root directory discovery
+│       │   ├── routes/          # Health, repositories, graph, search, analysis
+│       │   ├── middleware/      # Request logging & error handling
+│       │   ├── app.ts           # Express application setup
+│       │   └── index.ts         # Bootstrap & graceful shutdown
+│       └── tests/               # Unit and integration test suites
 ├── packages/
 │   └── shared-types/            # Shared TypeScript domain models & API contracts
-├── database/
-│   └── migrations/              # PostgreSQL + pgvector DDL migrations
-│       └── 0001_initial_schema.sql
-├── docker-compose.yml           # Local dev infrastructure (PostgreSQL + Redis)
 ├── package.json                 # Monorepo workspaces & root scripts
 ├── .env.example                 # Environment configuration template
 └── README.md
@@ -118,7 +96,6 @@ repograph/
 
 - **Node.js** >= 20 (Node 22 LTS recommended)
 - **npm** >= 10
-- **Docker & Docker Compose** (for PostgreSQL + pgvector & Redis)
 
 ### Step 1: Clone and Configure Environment
 
@@ -129,21 +106,13 @@ cd RepoGraph
 cp .env.example .env
 ```
 
-### Step 2: Start Infrastructure Services
-
-Start PostgreSQL (with `pgvector`) and Redis:
-
-```bash
-docker compose up -d
-```
-
-### Step 3: Install Dependencies
+### Step 2: Install Dependencies
 
 ```bash
 npm install
 ```
 
-### Step 4: Run Development Servers
+### Step 3: Run Development Servers
 
 ```bash
 # Terminal 1: Start API Service (port 3000)
@@ -173,13 +142,13 @@ All routes are mounted under `/api`:
 | `GET` | `/api/repositories` | List all discovered and registered repositories |
 | `POST` | `/api/repositories` | Register a new repository snapshot |
 | `GET` | `/api/repositories/:id` | Get repository details and revision statistics |
-| `POST` | `/api/repositories/:id/index` | Queue background indexing for a commit/branch |
+| `POST` | `/api/repositories/:id/index` | Run synchronous indexing and return summary/revision metadata |
 | `POST` | `/api/repositories/scan` | Scan physical directory for supported source files |
 | `POST` | `/api/repositories/analyze` | Parse AST with Tree-sitter & generate dependency graph |
 | `POST` | `/api/repositories/impact` | Perform reverse dependency BFS change-impact analysis |
 | `GET` | `/api/repositories/:id/graph` | Retrieve bounded graph neighborhood for symbol/file |
-| `GET` | `/api/repositories/:id/search` | Search symbols, identifiers, and source code on disk |
-| `POST` | `/api/repositories/:id/ask` | Evidence-grounded Q&A with verified file/line citations |
+| `GET` | `/api/repositories/:id/search` | Lexical search over symbols, identifiers, and source code on disk (`mode=lexical` only) |
+| `POST` | `/api/repositories/:id/ask` | Citation-backed keyword retrieval Q&A with verified file/line citations (`mode: "lexical"`) |
 | `POST` | `/api/repositories/:id/impact-analysis` | Submit Git diff and retrieve downstream impact report |
 | `GET` | `/api/repositories/:id/file` | Preview safe source code with line counts & containment checks |
 
@@ -187,7 +156,7 @@ All routes are mounted under `/api`:
 
 ## 6. Testing & Quality Verification
 
-Run all 122 unit, integration, security, and parser tests across the monorepo:
+Run all unit, integration, security, and parser tests across the monorepo:
 
 ```bash
 # Run full test suite
@@ -213,7 +182,8 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 ---
 
 ### Operational Model (v0.1.0)
-- **Default Execution Mode**: RepoGraph operates in high-performance **Direct-on-Disk & In-Memory Mode**. File scanning, Tree-sitter AST extraction, import resolution, and BFS change-impact traversals execute via fast native bindings in the Node API service without requiring an external database to run.
+- **Stateless Analyzer Architecture**: RepoGraph is a **stateless analyzer** today—there is no external database, Redis queue, or background worker process. File scanning, Tree-sitter AST extraction (with TypeScript Compiler API fallback on Vercel), import resolution, and BFS change-impact traversals execute directly in the Node API service. (Unused PostgreSQL/pgvector/Redis/worker scaffolding was removed in the `ARC-01` cleanup commit and can be recovered from git history if needed.)
+- **In-Memory Snapshot Caching & Serverless Cap**: Analysis snapshots and lexical search indexes are cached in-memory per process/instance (up to 20 snapshots, 500 registered repositories, and 50 revisions per repository). On serverless platforms (e.g., Vercel), AST analysis is automatically capped at **2,000 files** and surfaced in `analysis.limitations`.
 - **Reverse Proxy (`TRUST_PROXY`)**: Defaults to `false` locally and `1` on serverless platforms (e.g. Vercel). Set `TRUST_PROXY=1` in `.env` when deploying behind nginx, Caddy, or a cloud load balancer so rate-limiting uses `X-Forwarded-For` safely.
 - **Host Binding (`HOST`)**: Defaults to `127.0.0.1` for local safety. Set `HOST=0.0.0.0` in Docker or VPS deployments so the API listens on the container/host network interface.
 - **API & Web Authentication in Production**: `REPOGRAPH_API_KEY` is required when `NODE_ENV=production` (unless `ALLOW_UNAUTHENTICATED_API=true` is explicitly set for internal-only/demo deployments). The React web app (`apps/web`) never embeds `VITE_*` API secrets in the browser bundle; in production, deploy behind a same-origin reverse proxy (e.g., nginx or Vercel edge middleware) that injects `Authorization: Bearer $REPOGRAPH_API_KEY` server-side, or run with `ALLOW_UNAUTHENTICATED_API=true` on a private network.
@@ -233,31 +203,27 @@ npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 - **Required environment variables:** Vercel sets `NODE_ENV=production` automatically for cloud deployments (manual setting is not required). Set either `REPOGRAPH_API_KEY` (recommended for private deployments) or `ALLOW_UNAUTHENTICATED_API=true` (for public demos). When using `ALLOW_UNAUTHENTICATED_API=true`, make sure it is set for the **Production** environment (and **Preview** if used), not only Preview. Without one of those, serverless startup fails with a `[Config Error]`.
 - **Redeploy after env changes:** Any environment variable change in the Vercel Dashboard only takes effect after triggering a new deployment (**Deployments → Redeploy**).
 - **Deployment Protection:** Enable Vercel Deployment Protection (Vercel Authentication / Password Protection) for private team or preview deployments.
-- **Per-instance rate limits:** Without an external store (like Redis), Express rate limiters are tracked in memory per serverless function instance rather than globally across concurrent instances.
+- **Per-instance rate limits:** Without an external store, Express rate limiters are tracked in memory per serverless function instance rather than globally across concurrent instances.
 - **No `GITHUB_TOKEN`:** Leave `GITHUB_TOKEN` unset on public demos so unauthenticated visitors cannot clone private repositories.
 - **Post-deploy checks:**
   1. `GET /api/health` returns HTTP `200` with `"serverless": true`.
   2. The web UI loads without `500` errors (and shows the expected demo/status state).
   3. Running an analysis completes and renders the dependency graph.
   4. Cloning and analyzing a small public GitHub repository (e.g. `https://github.com/expressjs/cors`) succeeds.
-- **Enterprise Infrastructure (Blueprint)**: The included PostgreSQL 16 + `pgvector` migration (`0001_initial_schema.sql`) and Redis container services provide the persistence and queueing blueprint for multi-tenant repositories, persistent vector embeddings, and background worker offloading.
 
 ---
 
 ## 7. Development Roadmap & Implementation Status
 
 - [x] **Monorepo Foundation:** Workspaces configuration (`apps/web`, `services/api`, `packages/shared-types`).
-- [x] **Database Schema:** PostgreSQL + pgvector DDL migrations (`repositories`, `files`, `symbols`, `edges`, `code_chunks`, `analyses`).
-- [x] **Docker Dev Environment:** Containerized PostgreSQL 16 (`pgvector`) & Redis 7.
 - [x] **Shared Types Package:** Canonical TypeScript contracts for domain models & API responses.
 - [x] **API Gateway:** Express 4.x REST endpoints with modular routes, request logging, and error handling.
-- [x] **Tree-sitter Parser Integration:** AST extraction pipeline for TypeScript, JavaScript, and TSX.
-- [x] **Dependency Graph Builder:** Resolution of relative, directory index, and explicit extension imports.
+- [x] **Tree-sitter Parser Integration:** AST extraction pipeline for TypeScript, JavaScript, TSX, Python, and Go (with TypeScript Compiler API fallback on Vercel).
+- [x] **Dependency Graph Builder:** Resolution of relative, directory index, Python relative, and Go internal package imports.
 - [x] **Change-Impact Analysis Engine:** Breadth-first search reverse dependency traversal with distance and dependency chain tracking.
-- [x] **RepoGraph: The Code Atlas UI:** Polished architectural workspace with warm ivory palette, Newsreader editorial typography, Cytoscape dependency atlas, collapsible file tree, inspector with real source code preview, and bottom analysis drawer.
-- [x] **Evidence-Grounded Q&A:** Code-aware retrieval generating answers citing exact file lines and snippets.
-- [ ] **Vector Embeddings Pipeline:** pgvector semantic code chunk indexing for natural-language intent search.
-- [ ] **Git Diff Engine:** Pull request review bot integration for GitHub Actions.
+- [x] **RepoGraph: The Code Atlas UI:** Architectural workspace with Cytoscape dependency atlas, adaptive folder clustering, collapsed-folder impact badges, auto-expand on selection, shareable URL state, collapsible file tree, inspector with source code preview, and bottom analysis drawer.
+- [x] **Citation-Backed Keyword Retrieval (`POST /:id/ask`):** Lexical retrieval generating grounded answers (`mode: "lexical"`) citing exact file lines and snippets.
+- [ ] **Roadmap — LLM-Powered GitHub PR Impact Analysis & Q&A:** Integrate optional LLM reasoning (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`) on top of the static dependency graph for natural-language PR risk summaries and architectural Q&A.
 
 ---
 

@@ -83,16 +83,18 @@ describe('RepoGraph API Test Suite', () => {
     assert.equal(res.status, 404);
   });
 
-  it('POST /api/repositories/:id/index should queue indexing job', async () => {
+  it('POST /api/repositories/:id/index should run synchronous indexing and return 200 with summary', async () => {
     const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/index`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ commitSha: 'b7c21e0' }),
     });
-    assert.equal(res.status, 202);
+    assert.equal(res.status, 200);
     const body = await res.json();
-    assert.ok(body.jobId);
+    assert.equal(body.jobId, undefined);
     assert.equal(body.revision.commitSha, 'b7c21e0');
+    assert.ok(body.summary);
+    assert.ok(typeof body.summary.totalSymbols === 'number');
   });
 
   it('GET /api/repositories/:id/graph should return real repository graph neighborhood', async () => {
@@ -109,9 +111,17 @@ describe('RepoGraph API Test Suite', () => {
     const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/search?q=scanRepository`);
     assert.equal(res.status, 200);
     const body = await res.json();
+    assert.equal(body.modeUsed, 'lexical');
     assert.ok(Array.isArray(body.results));
     assert.ok(body.results.length >= 1);
     assert.ok(body.results.some((r: { snippet: string }) => r.snippet.includes('scanRepository')));
+  });
+
+  it('GET /api/repositories/:id/search should reject unsupported search modes with 400', async () => {
+    const res = await fetch(`${baseUrl}/api/repositories/${testRepo}/search?q=scanRepository&mode=hybrid`);
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.ok(body.error.includes('lexical'));
   });
 
   it('POST /api/repositories/:id/ask should return evidence-grounded answer with real citations', async () => {
@@ -123,6 +133,7 @@ describe('RepoGraph API Test Suite', () => {
     });
     assert.equal(res.status, 200);
     const body = await res.json();
+    assert.equal(body.mode, 'lexical');
     assert.ok(body.answer);
     assert.ok(Array.isArray(body.citations));
     assert.ok(body.citations.length >= 1);

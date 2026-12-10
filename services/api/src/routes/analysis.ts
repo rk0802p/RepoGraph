@@ -113,6 +113,7 @@ analysisRouter.post('/:id/ask', analysisLimiter, async (req: Request, res: Respo
       answer,
       citations: matchedCitations,
       confidence: matchedCitations.length > 0 ? 'observed' : 'uncertain',
+      mode: 'lexical',
       caveats: [
         'Static analysis resolved symbols and imports using Tree-sitter AST syntax.',
         'Dynamic runtime dispatch, environment-based hooks, and eval are not statically inferred.',

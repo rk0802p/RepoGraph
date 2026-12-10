@@ -20,8 +20,6 @@ export interface AppConfig {
   isServerless: boolean;
   trustProxy: boolean | number | string;
   corsOrigin: string;
-  databaseUrl: string;
-  redisUrl: string;
   repositoryWorkspace: string;
   githubToken?: string;
   apiKey?: string;
@@ -35,10 +33,6 @@ export interface ConfigValidationResult {
   warnings: string[];
   errors: string[];
 }
-
-export const DEFAULT_DEV_DATABASE_URL =
-  'postgresql://repograph:repograph_secret@localhost:5432/repograph_db';
-export const DEFAULT_DEV_REDIS_URL = 'redis://localhost:6379';
 
 export function findMonorepoRoot(startDir: string): string {
   let curr = path.resolve(startDir);
@@ -121,7 +115,6 @@ export function parseAndValidateConfig(
   const parserTimeoutSec = parseInteger(rawEnv.PARSER_WORKER_TIMEOUT_SEC, 300, 5, 3600, 'PARSER_WORKER_TIMEOUT_SEC', errors);
 
   const isServerless = Boolean(rawEnv.VERCEL || rawEnv.AWS_LAMBDA_FUNCTION_NAME);
-  const requireDatabase = rawEnv.REQUIRE_DATABASE === 'true';
 
   // 4. Validate CORS Origin
   const rawCorsOrigin = rawEnv.CORS_ORIGIN?.trim();
@@ -141,57 +134,7 @@ export function parseAndValidateConfig(
     );
   }
 
-  // 5. Validate Database URL
-  let databaseUrl = rawEnv.DATABASE_URL;
-  if (!databaseUrl || databaseUrl.trim() === '') {
-    if (nodeEnv === 'production') {
-      databaseUrl = '';
-      if (requireDatabase) {
-        errors.push('DATABASE_URL must be explicitly configured in production when REQUIRE_DATABASE=true.');
-      } else {
-        warnings.push('DATABASE_URL is not configured; running in stateless serverless/on-disk mode.');
-      }
-    } else {
-      databaseUrl = DEFAULT_DEV_DATABASE_URL;
-      warnings.push('Using default local PostgreSQL credentials for development/testing.');
-    }
-  } else {
-    databaseUrl = databaseUrl.trim();
-    try {
-      const parsedUrl = new URL(databaseUrl);
-      if (!['postgresql:', 'postgres:'].includes(parsedUrl.protocol)) {
-        errors.push(`Invalid DATABASE_URL protocol "${parsedUrl.protocol}". Must be postgresql:// or postgres://.`);
-      }
-      if (nodeEnv === 'production') {
-        if (databaseUrl.includes('repograph_secret') || databaseUrl.includes('localhost:5432/repograph_db')) {
-          errors.push('DATABASE_URL in production cannot use known local development credentials.');
-        }
-      }
-    } catch {
-      errors.push('DATABASE_URL is not a valid URL.');
-    }
-  }
-
-  // 6. Validate Redis URL
-  let redisUrl = rawEnv.REDIS_URL;
-  if (!redisUrl || redisUrl.trim() === '') {
-    redisUrl = DEFAULT_DEV_REDIS_URL;
-    if (nodeEnv === 'production') {
-      warnings.push('REDIS_URL is not configured; caching and background queueing are disabled in direct-on-disk mode.');
-    }
-  } else {
-    redisUrl = redisUrl.trim();
-    try {
-      const parsedRedis = new URL(redisUrl);
-      if (!['redis:', 'rediss:'].includes(parsedRedis.protocol)) {
-        errors.push(`Invalid REDIS_URL protocol "${parsedRedis.protocol}". Must be redis:// or rediss://.`);
-      }
-    } catch {
-      errors.push('REDIS_URL is not a valid URL.');
-    }
-  }
-
-  // 7. Validate Workspace Root
+  // 5. Validate Workspace Root
   const monorepoRoot = findMonorepoRoot(process.cwd());
   const repositoryWorkspace = rawEnv.REPOSITORY_WORKSPACE
     ? path.resolve(rawEnv.REPOSITORY_WORKSPACE)
@@ -251,8 +194,6 @@ export function parseAndValidateConfig(
     isServerless,
     trustProxy,
     corsOrigin,
-    databaseUrl,
-    redisUrl,
     repositoryWorkspace,
     ...(githubToken ? { githubToken } : {}),
     ...(apiKey ? { apiKey } : {}),
@@ -323,22 +264,6 @@ export function validateConfig(
   if (cfg.nodeEnv === 'production') {
     if (cfg.corsOrigin === '*' && !errors.some((e) => e.includes('CORS_ORIGIN'))) {
       errors.push('CORS_ORIGIN cannot be set to wildcard "*" in production.');
-    }
-    const requireDatabase = rawEnv.REQUIRE_DATABASE === 'true';
-    if (
-      requireDatabase &&
-      !cfg.databaseUrl &&
-      !errors.some((e) => e.includes('DATABASE_URL'))
-    ) {
-      errors.push('DATABASE_URL must be explicitly configured in production when REQUIRE_DATABASE=true.');
-    }
-    if (
-      cfg.databaseUrl &&
-      (cfg.databaseUrl.includes('repograph_secret') ||
-        cfg.databaseUrl === DEFAULT_DEV_DATABASE_URL) &&
-      !errors.some((e) => e.includes('DATABASE_URL'))
-    ) {
-      errors.push('DATABASE_URL must be explicitly configured in production (cannot use local development credentials).');
     }
   }
 

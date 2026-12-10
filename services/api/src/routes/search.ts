@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
 import type {
   SearchResponse,
-  SearchMode,
 } from '@repograph/shared-types';
 import { resolveRepositoryByParam } from '../services/workspaceResolver.js';
 import { getOrAnalyzeRepository } from '../services/repositoryAnalyzer.js';
@@ -28,7 +27,14 @@ searchRouter.get('/:id/search', searchLimiter, async (req: Request, res: Respons
     }
 
     const query = ((req.query.q as string) || '').trim();
-    const mode = (req.query.mode as SearchMode) || 'hybrid';
+    const rawMode = req.query.mode as string | undefined;
+    if (rawMode !== undefined && rawMode !== '' && rawMode !== 'lexical') {
+      res.status(400).json({
+        error: `Unsupported search mode "${rawMode}". Only "lexical" search is supported.`,
+      });
+      return;
+    }
+    const mode = 'lexical' as const;
 
     const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
       workspacePackages: resolved.workspacePackages,

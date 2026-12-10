@@ -262,6 +262,7 @@ export interface AssistantQueryResponse {
   answer: string;
   citations: AssistantCitation[];
   confidence: ConfidenceCategory;
+  mode?: 'lexical';
   caveats?: string[];
 }
 
