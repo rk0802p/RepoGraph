@@ -22,6 +22,9 @@ import {
 import {
   resolveImports,
   createTsConfigCache,
+  createGoModCache,
+  createGoFileMetaCache,
+  createGoFilesByDirIndex,
 } from "./importResolver.js";
 import {
   buildDependencyGraph,
@@ -219,6 +222,10 @@ async function runAnalyzeRepository(
     sourceFiles.map((file) => path.posix.normalize(file.path.replace(/\\/g, "/")))
   );
   const tsconfigCache = createTsConfigCache();
+  const goModCache = createGoModCache();
+  const goFileMetaCache = createGoFileMetaCache();
+  const goFilesByDir = createGoFilesByDirIndex(filesByPath);
+  const limitationSet = new Set(limitations);
 
   const files: AnalyzedFile[] = parsedFiles.map((file) => {
     const resolvedImports = resolveImports(
@@ -230,6 +237,15 @@ async function runAnalyzeRepository(
         rootDirectory,
         filesByPath,
         tsconfigCache,
+        goModCache,
+        goFileMetaCache,
+        goFilesByDir,
+        onLimitation: (msg) => {
+          if (!limitationSet.has(msg)) {
+            limitationSet.add(msg);
+            limitations.push(msg);
+          }
+        },
       }
     );
 

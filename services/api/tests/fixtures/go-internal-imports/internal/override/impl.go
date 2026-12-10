@@ -1,0 +1,3 @@
+package override
+
+func Overridden() {}

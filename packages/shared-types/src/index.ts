@@ -354,6 +354,7 @@ export interface ResolvedImport extends CodeImport {
     | 'static_asset'
     | 'external_package'
     | 'unresolved';
+  confidence?: ConfidenceCategory;
 }
 
 export interface AnalyzedFile {
