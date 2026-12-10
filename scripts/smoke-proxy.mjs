@@ -4,10 +4,12 @@ import { execSync, spawn } from 'node:child_process';
 const isWin = process.platform === 'win32';
 const apiProc = spawn(isWin ? 'cmd.exe' : 'npm', isWin ? ['/c', 'npx', 'tsx', 'services/api/src/index.ts'] : ['--workspace=api', 'run', 'dev'], {
   stdio: ['ignore', 'pipe', 'pipe'],
+  detached: !isWin,
 });
 const vitePort = 5179;
 const webProc = spawn(isWin ? 'cmd.exe' : 'npm', isWin ? ['/c', 'npm', '--workspace=web', 'run', 'dev', '--', '--port', String(vitePort)] : ['--workspace=web', 'run', 'dev', '--', '--port', String(vitePort)], {
   stdio: ['ignore', 'pipe', 'pipe'],
+  detached: !isWin,
 });
 
 let apiOut = '';
@@ -35,9 +37,17 @@ function killTree(proc) {
     if (isWin) {
       execSync(`taskkill /PID ${proc.pid} /T /F`, { stdio: 'ignore' });
     } else {
-      proc.kill('SIGTERM');
+      try {
+        process.kill(-proc.pid, 'SIGTERM');
+      } catch {}
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+      } catch {}
     }
   } catch {}
+  proc.stdout?.destroy();
+  proc.stderr?.destroy();
+  proc.unref();
 }
 
 try {
