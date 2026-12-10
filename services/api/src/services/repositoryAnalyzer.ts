@@ -24,6 +24,7 @@ import {
   createTsConfigCache,
   createGoModCache,
   createGoFileMetaCache,
+  createGoFilesByDirIndex,
 } from "./importResolver.js";
 import {
   buildDependencyGraph,
@@ -223,6 +224,7 @@ async function runAnalyzeRepository(
   const tsconfigCache = createTsConfigCache();
   const goModCache = createGoModCache();
   const goFileMetaCache = createGoFileMetaCache();
+  const goFilesByDir = createGoFilesByDirIndex(filesByPath);
   const limitationSet = new Set(limitations);
 
   const files: AnalyzedFile[] = parsedFiles.map((file) => {
@@ -237,6 +239,7 @@ async function runAnalyzeRepository(
         tsconfigCache,
         goModCache,
         goFileMetaCache,
+        goFilesByDir,
         onLimitation: (msg) => {
           if (!limitationSet.has(msg)) {
             limitationSet.add(msg);

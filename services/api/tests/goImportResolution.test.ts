@@ -209,4 +209,106 @@ describe("COR-04 Go internal package import resolution", () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("deduplicates 50-edge cap limitation entries across multiple importers", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "repograph-go-dedupe-"));
+    try {
+      await mkdir(path.join(tmpDir, "bigpkg"), { recursive: true });
+      await writeFile(
+        path.join(tmpDir, "go.mod"),
+        "module example.com/capdedupe\n",
+        "utf8"
+      );
+      await writeFile(
+        path.join(tmpDir, "main.go"),
+        'package main\n\nimport "example.com/capdedupe/bigpkg"\n',
+        "utf8"
+      );
+      await writeFile(
+        path.join(tmpDir, "other.go"),
+        'package main\n\nimport "example.com/capdedupe/bigpkg"\n',
+        "utf8"
+      );
+
+      for (let i = 1; i <= 55; i += 1) {
+        const num = String(i).padStart(2, "0");
+        await writeFile(
+          path.join(tmpDir, "bigpkg", `file_${num}.go`),
+          `package bigpkg\n\nfunc Fn${num}() {}\n`,
+          "utf8"
+        );
+      }
+
+      const analysis = await analyzeRepository(tmpDir, "go-cap-dedupe");
+      const capNotices = (analysis.limitations ?? []).filter(
+        (msg) =>
+          msg.includes("example.com/capdedupe/bigpkg") && msg.includes("bigpkg")
+      );
+      assert.equal(capNotices.length, 1);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("breaks dominant-package ties deterministically by directory basename then alphabetical order", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "repograph-go-tie-"));
+    try {
+      await mkdir(path.join(tmpDir, "mydir"), { recursive: true });
+      await mkdir(path.join(tmpDir, "otherdir"), { recursive: true });
+      await writeFile(
+        path.join(tmpDir, "go.mod"),
+        "module example.com/tiebreak\n",
+        "utf8"
+      );
+      await writeFile(
+        path.join(tmpDir, "main.go"),
+        [
+          "package main",
+          "",
+          "import (",
+          '  "example.com/tiebreak/mydir"',
+          '  "example.com/tiebreak/otherdir"',
+          ")",
+        ].join("\n"),
+        "utf8"
+      );
+
+      // Tie 1: "alpha" (1) vs "mydir" (1) -> dir basename "mydir" must win even though "alpha" < "mydir"
+      await writeFile(
+        path.join(tmpDir, "mydir", "a_first.go"),
+        "package alpha\n\nfunc A() {}\n",
+        "utf8"
+      );
+      await writeFile(
+        path.join(tmpDir, "mydir", "b_second.go"),
+        "package mydir\n\nfunc B() {}\n",
+        "utf8"
+      );
+
+      // Tie 2: "zeta" (1) vs "alpha" (1) in "otherdir" -> alphabetically first "alpha" must win
+      await writeFile(
+        path.join(tmpDir, "otherdir", "a_first.go"),
+        "package zeta\n\nfunc Z() {}\n",
+        "utf8"
+      );
+      await writeFile(
+        path.join(tmpDir, "otherdir", "b_second.go"),
+        "package alpha\n\nfunc A() {}\n",
+        "utf8"
+      );
+
+      const analysis = await analyzeRepository(tmpDir, "go-tie-break");
+      const targets = analysis.graph.edges
+        .filter((e) => e.source === "main.go")
+        .map((e) => e.target)
+        .sort();
+
+      assert.deepEqual(targets, [
+        "mydir/b_second.go",
+        "otherdir/b_second.go",
+      ]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

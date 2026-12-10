@@ -193,4 +193,25 @@ describe("COR-04 Python relative import resolution", () => {
     assert.equal(resolved[2]?.resolvedPath, null);
     assert.equal(resolved[2]?.resolutionMethod, "external_package");
   });
+
+  it("extracts base module/symbol name (not alias) for `from . import x as y`", () => {
+    const repoFiles: SourceFile[] = [
+      { path: "pkg/__init__.py", language: "Python", extension: ".py" },
+      { path: "pkg/x.py", language: "Python", extension: ".py" },
+      { path: "pkg/consumer.py", language: "Python", extension: ".py" },
+    ];
+    const parsed = parseCode(
+      "from . import x as y\nfrom . import pkg_sym as alias_sym\n",
+      ".py"
+    );
+
+    assert.deepEqual(parsed.imports[0]?.importedNames, ["x"]);
+    assert.deepEqual(parsed.imports[1]?.importedNames, ["pkg_sym"]);
+
+    const resolved = resolveImports(repoFiles[2], parsed.imports, repoFiles);
+    assert.equal(resolved[0]?.resolvedPath, "pkg/x.py");
+    assert.equal(resolved[0]?.confidence, "observed");
+    assert.equal(resolved[1]?.resolvedPath, "pkg/__init__.py");
+    assert.equal(resolved[1]?.confidence, "likely");
+  });
 });

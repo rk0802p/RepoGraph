@@ -63,12 +63,15 @@ export interface GoFileMeta {
 
 export type GoFileMetaCache = Map<string, GoFileMeta | null>;
 
+export type GoFilesByDirIndex = Map<string, string[]>;
+
 export interface ResolveImportsOptions {
   rootDirectory?: string;
   filesByPath?: Set<string>;
   tsconfigCache?: TsConfigCache;
   goModCache?: GoModCache;
   goFileMetaCache?: GoFileMetaCache;
+  goFilesByDir?: GoFilesByDirIndex;
   onLimitation?: (message: string) => void;
 }
 
@@ -82,6 +85,30 @@ export function createGoModCache(): GoModCache {
 
 export function createGoFileMetaCache(): GoFileMetaCache {
   return new Map<string, GoFileMeta | null>();
+}
+
+export function createGoFilesByDirIndex(
+  filesByPath: Iterable<string>
+): GoFilesByDirIndex {
+  const index: GoFilesByDirIndex = new Map();
+  for (const rawPath of filesByPath) {
+    const filePath = normalizePath(rawPath);
+    if (!filePath.endsWith(".go") || filePath.endsWith("_test.go")) {
+      continue;
+    }
+    const dir = path.posix.dirname(filePath);
+    const normalizedDir = dir === "." ? "" : dir;
+    let list = index.get(normalizedDir);
+    if (!list) {
+      list = [];
+      index.set(normalizedDir, list);
+    }
+    list.push(filePath);
+  }
+  for (const list of index.values()) {
+    list.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+  return index;
 }
 
 function normalizePath(filePath: string): string {
@@ -798,7 +825,7 @@ function readGoFileMeta(
 function resolveGoImportsForItem(
   importingFilePath: string,
   item: CodeImport,
-  filesByPath: Set<string>,
+  goFilesByDir: GoFilesByDirIndex,
   goMod: ParsedGoMod | null,
   rootDirectory: string | undefined,
   goFileMetaCache: GoFileMetaCache,
@@ -880,17 +907,9 @@ function resolveGoImportsForItem(
 
   const rawCandidates: Array<{ filePath: string; packageName: string | null }> =
     [];
-  for (const filePath of filesByPath) {
-    if (
-      filePath === normalizedImportingPath ||
-      !filePath.endsWith(".go") ||
-      filePath.endsWith("_test.go")
-    ) {
-      continue;
-    }
-    const dir = path.posix.dirname(filePath);
-    const normalizedDir = dir === "." ? "" : dir;
-    if (normalizedDir !== targetDir) {
+  const dirFiles = goFilesByDir.get(targetDir) ?? [];
+  for (const filePath of dirFiles) {
+    if (filePath === normalizedImportingPath) {
       continue;
     }
 
@@ -916,10 +935,13 @@ function resolveGoImportsForItem(
     const dirBase = targetDir ? path.posix.basename(targetDir) : "";
     let bestCount = -1;
     for (const [pkgName, count] of pkgCounts.entries()) {
-      if (
+      const isBetter =
         count > bestCount ||
-        (count === bestCount && pkgName === dirBase)
-      ) {
+        (count === bestCount &&
+          dominantPackage !== null &&
+          dominantPackage !== dirBase &&
+          (pkgName === dirBase || pkgName < dominantPackage));
+      if (isBetter) {
         bestCount = count;
         dominantPackage = pkgName;
       }
@@ -933,8 +955,7 @@ function resolveGoImportsForItem(
         cand.packageName === null ||
         cand.packageName === dominantPackage
     )
-    .map((cand) => cand.filePath)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .map((cand) => cand.filePath);
 
   if (targetPaths.length === 0) {
     return [
@@ -992,6 +1013,10 @@ export function resolveImports(
 
   const goFileMetaCache =
     options?.goFileMetaCache ?? createGoFileMetaCache();
+  const goFilesByDir =
+    importingFile.extension === ".go"
+      ? (options?.goFilesByDir ?? createGoFilesByDirIndex(filesByPath))
+      : undefined;
 
   return imports.flatMap((item) => {
     // 0. Python module & relative imports (.py)
@@ -1004,7 +1029,7 @@ export function resolveImports(
       return resolveGoImportsForItem(
         importingFile.path,
         item,
-        filesByPath,
+        goFilesByDir!,
         goMod,
         options?.rootDirectory,
         goFileMetaCache,
