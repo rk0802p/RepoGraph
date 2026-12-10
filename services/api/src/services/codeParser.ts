@@ -155,7 +155,10 @@ function extractClassMethods(
   }
 
   for (const member of body.namedChildren) {
-    if (member.type !== "method_definition") {
+    if (
+      member.type !== "method_definition" &&
+      member.type !== "abstract_method_signature"
+    ) {
       continue;
     }
 
@@ -235,6 +238,7 @@ function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
       declaration.type === "generator_function" ||
       declaration.type === "arrow_function" ||
       declaration.type === "class_declaration" ||
+      declaration.type === "abstract_class_declaration" ||
       declaration.type === "class" ||
       declaration.type === "interface_declaration" ||
       declaration.type === "type_alias_declaration" ||
@@ -252,7 +256,9 @@ function extractSymbols(root: Parser.SyntaxNode): CodeSymbol[] {
       }
 
       const isClass =
-        declaration.type === "class_declaration" || declaration.type === "class";
+        declaration.type === "class_declaration" ||
+        declaration.type === "abstract_class_declaration" ||
+        declaration.type === "class";
       const kind: CodeSymbol["kind"] = isClass
         ? "class"
         : declaration.type === "interface_declaration"
@@ -489,6 +495,7 @@ function extractReferences(
       }
     } else if (
       node.type === "class_declaration" ||
+      node.type === "abstract_class_declaration" ||
       node.type === "class" ||
       node.type === "interface_declaration"
     ) {
@@ -626,8 +633,23 @@ function getTsLineRange(
   sourceFile: ts.SourceFile,
   node: ts.Node
 ): { startLine: number; endLine: number } {
+  let startPos = node.getStart(sourceFile);
+  if (ts.canHaveDecorators(node)) {
+    const decorators = ts.getDecorators(node);
+    if (decorators && decorators.length > 0) {
+      const lastDecorator = decorators[decorators.length - 1];
+      const afterDecorator = sourceFile.text.slice(lastDecorator.end);
+      const triviaLen =
+        afterDecorator.match(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/)?.[0]
+          .length ?? 0;
+      const nextPos = lastDecorator.end + triviaLen;
+      if (nextPos > startPos && nextPos <= node.end) {
+        startPos = nextPos;
+      }
+    }
+  }
   const startLine =
-    sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+    sourceFile.getLineAndCharacterOfPosition(startPos).line + 1;
   const endLine =
     sourceFile.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
   return { startLine, endLine };
@@ -648,10 +670,29 @@ function extractTsClassMethods(
   addSymbol: (name: string, kind: CodeSymbol["kind"], node: ts.Node, isExported: boolean) => void
 ): void {
   for (const member of classNode.members) {
+    if (ts.isConstructorDeclaration(member)) {
+      if (member.body) {
+        addSymbol(`${className}.constructor`, "function", member, isExported);
+      }
+      continue;
+    }
     if (
       !ts.isMethodDeclaration(member) &&
       !ts.isGetAccessorDeclaration(member) &&
       !ts.isSetAccessorDeclaration(member)
+    ) {
+      continue;
+    }
+    if (
+      ts.isMethodDeclaration(member) &&
+      !member.body &&
+      !hasModifier(member, ts.SyntaxKind.AbstractKeyword)
+    ) {
+      continue;
+    }
+    if (
+      (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) &&
+      !member.body
     ) {
       continue;
     }
@@ -711,6 +752,9 @@ function extractTsSymbols(sourceFile: ts.SourceFile): CodeSymbol[] {
     const isExported = hasExportModifier(stmt);
 
     if (ts.isFunctionDeclaration(stmt)) {
+      if (!stmt.body) {
+        continue;
+      }
       const name = stmt.name?.text ?? (isDefault ? "default" : null);
       if (name) {
         addSymbol(name, "function", stmt, isExported);
@@ -805,10 +849,11 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
             ts.isNamedImports(node.importClause.namedBindings)
           ) {
             for (const el of node.importClause.namedBindings.elements) {
-              importedNames.push(el.name.text);
               if (el.propertyName) {
-                importedNames.push(el.propertyName.text);
+                importedNames.push(el.propertyName.text, el.name.text);
                 importAliases[el.name.text] = el.propertyName.text;
+              } else {
+                importedNames.push(el.name.text);
               }
             }
           } else if (
@@ -840,10 +885,11 @@ function extractTsImports(sourceFile: ts.SourceFile): CodeImport[] {
           const importedNames: string[] = [];
           const importAliases: Record<string, string> = {};
           for (const el of node.exportClause.elements) {
-            importedNames.push(el.name.text);
             if (el.propertyName) {
-              importedNames.push(el.propertyName.text);
+              importedNames.push(el.propertyName.text, el.name.text);
               importAliases[el.name.text] = el.propertyName.text;
+            } else {
+              importedNames.push(el.name.text);
             }
           }
           if (importedNames.length > 0) entry.importedNames = importedNames;
