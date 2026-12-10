@@ -69,9 +69,20 @@ export function clearRegisteredRepositoriesForTest(): void {
   for (const key of Array.from(registeredRepositories.keys())) {
     if (key !== 'repo-sample-01') {
       registeredRepositories.delete(key);
+    }
+  }
+  for (const key of Array.from(registeredRevisions.keys())) {
+    if (key !== 'repo-sample-01') {
       registeredRevisions.delete(key);
     }
   }
+}
+
+export function getRegisteredCountsForTest(): { repositories: number; revisions: number } {
+  return {
+    repositories: registeredRepositories.size,
+    revisions: registeredRevisions.size,
+  };
 }
 
 function appendRegisteredRevision(repoId: string, revision: RepositoryRevision): void {
@@ -319,7 +330,7 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
     const existingRepo = registeredRepositories.get(cloned.id);
     const defaultBranch = ('branch' in resolved && resolved.branch) ? resolved.branch : 'main';
 
-    saveRegisteredRepository({
+    const savedRepo = saveRegisteredRepository({
       id: cloned.id,
       name: cloned.repoName,
       provider: 'github',
@@ -329,20 +340,22 @@ repositoriesRouter.post('/clone-analyze', cloneLimiter, async (req: Request, res
       updatedAt: nowIso,
     });
 
-    registeredRevisions.set(cloned.id, [
-      {
-        id: `rev-${crypto.randomUUID()}`,
-        repositoryId: cloned.id,
-        commitSha: ('commitSha' in resolved && resolved.commitSha) ? resolved.commitSha : 'HEAD',
-        branch: defaultBranch,
-        status: 'ready',
-        progressPercent: 100,
-        indexedAt: nowIso,
-        totalFiles: analysis.totalFiles,
-        totalSymbols: analysis.summary.totalSymbols,
-        totalEdges: analysis.summary.totalEdges,
-      },
-    ]);
+    if (savedRepo) {
+      registeredRevisions.set(cloned.id, [
+        {
+          id: `rev-${crypto.randomUUID()}`,
+          repositoryId: cloned.id,
+          commitSha: ('commitSha' in resolved && resolved.commitSha) ? resolved.commitSha : 'HEAD',
+          branch: defaultBranch,
+          status: 'ready',
+          progressPercent: 100,
+          indexedAt: nowIso,
+          totalFiles: analysis.totalFiles,
+          totalSymbols: analysis.summary.totalSymbols,
+          totalEdges: analysis.summary.totalEdges,
+        },
+      ]);
+    }
 
     res.status(200).json({
       ...analysis,
@@ -442,7 +455,7 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
         const files = await scanRepository(resolved.rootDirectory);
         revisions = [
           {
-            id: `rev-${Date.now()}`,
+            id: `rev-${crypto.randomUUID()}`,
             repositoryId: repo.id,
             commitSha: 'HEAD',
             branch: repo.defaultBranch,
@@ -454,7 +467,9 @@ repositoriesRouter.get('/:id', async (req: Request, res: Response) => {
             totalEdges: 0,
           },
         ];
-        registeredRevisions.set(repo.id, revisions);
+        if (registeredRevisions.has(repo.id) || registeredRevisions.size < MAX_REGISTERED_REPOSITORIES) {
+          registeredRevisions.set(repo.id, revisions);
+        }
       }
     } catch {
       revisions = [];

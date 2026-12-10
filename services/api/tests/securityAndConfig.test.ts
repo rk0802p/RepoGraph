@@ -629,3 +629,77 @@ test('REPOGRAPH_API_KEY preserves authenticated token access and blocks unauthen
     false
   );
 });
+
+test('SEC-02: GET /:id issues UUID revision IDs and caps registeredRevisions at MAX_REGISTERED_REPOSITORIES', async () => {
+  const http = await import('node:http');
+  const { createApp } = await import('../src/app.js');
+  const {
+    MAX_REGISTERED_REPOSITORIES,
+    clearRegisteredRepositoriesForTest,
+    getRegisteredCountsForTest,
+  } = await import('../src/routes/repositories.js');
+
+  clearRegisteredRepositoriesForTest();
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const repoRes = await fetch(`${baseUrl}/api/repositories/RepoGraph`);
+    assert.equal(repoRes.status, 200);
+    const repoBody = (await repoRes.json()) as {
+      revisions: Array<{ id: string }>;
+    };
+    assert.ok(repoBody.revisions.length > 0);
+    assert.match(repoBody.revisions[0].id, /^rev-[0-9a-f-]{36}$/);
+
+    // Fill registry to capacity and verify lookup of another valid alias does not overflow registeredRevisions
+    clearRegisteredRepositoriesForTest();
+    for (let i = 0; i < MAX_REGISTERED_REPOSITORIES - 1; i += 1) {
+      const res = await fetch(`${baseUrl}/api/repositories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `rev-cap-${i}` }),
+      });
+      assert.equal(res.status, 201);
+    }
+
+    const countsBefore = getRegisteredCountsForTest();
+    const extraRes = await fetch(`${baseUrl}/api/repositories/RepoGraph`);
+    assert.equal(extraRes.status, 200);
+    const countsAfter = getRegisteredCountsForTest();
+    assert.ok(countsAfter.revisions <= MAX_REGISTERED_REPOSITORIES);
+    assert.equal(countsAfter.repositories, countsBefore.repositories);
+  } finally {
+    clearRegisteredRepositoriesForTest();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('SEC-02: snapshotStore caps impactReports distinct repository keys', async () => {
+  const { createAnalysisStore } = await import('../src/services/snapshotStore.js');
+  const store = createAnalysisStore();
+
+  for (let i = 0; i < 510; i += 1) {
+    store.saveImpactReport({
+      id: `impact-${i}`,
+      repositoryId: `repo-cap-${i}`,
+      repositoryName: `repo-cap-${i}`,
+      createdAt: new Date().toISOString(),
+      report: {
+        changedFile: 'src/index.ts',
+        directDependents: [],
+        transitiveDependents: [],
+        impactedFiles: [],
+        impactedTests: [],
+        totalImpacted: 0,
+        dependencyChains: {},
+      },
+    });
+  }
+
+  assert.equal(store.listImpactReports('repo-cap-0').length, 0);
+  assert.equal(store.listImpactReports('repo-cap-509').length, 1);
+});

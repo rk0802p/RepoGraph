@@ -34,6 +34,7 @@ export interface AnalysisStore {
 }
 
 const DEFAULT_MAX_SNAPSHOTS = 20;
+const MAX_IMPACT_REPORT_REPOS = 500;
 
 function normalizeRootKey(rootDirectory: string): string {
   const resolved = path.resolve(rootDirectory);
@@ -272,7 +273,14 @@ class InMemoryAnalysisStore implements AnalysisStore {
 
   public saveImpactReport(report: SavedImpactReport): void {
     const key = report.repositoryId.toLowerCase();
+    if (!this.impactReports.has(key) && this.impactReports.size >= MAX_IMPACT_REPORT_REPOS) {
+      const oldestKey = this.impactReports.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.impactReports.delete(oldestKey);
+      }
+    }
     const existing = this.impactReports.get(key) ?? [];
+    this.impactReports.delete(key);
     this.impactReports.set(key, [report, ...existing].slice(0, 50));
     this.persistImpactReports();
   }
