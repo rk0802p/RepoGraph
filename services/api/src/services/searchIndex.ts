@@ -11,8 +11,7 @@ import { isPathInside } from './workspaceResolver.js';
 
 interface IndexedFileEntry {
   path: string;
-  contentLower: string;
-  lines: string[];
+  content: string;
   symbols: Array<{
     symbol: CodeSymbol;
     nameLower: string;
@@ -55,11 +54,9 @@ class InMemorySearchIndexStore {
 
     const tokenPostings = new Map<string, Set<number>>();
     const entries: IndexedFileEntry[] = files.map((file, idx) => {
-      const contentLower = file.content.toLowerCase();
       const entry: IndexedFileEntry = {
         path: file.path,
-        contentLower,
-        lines: file.content.split(/\r?\n/),
+        content: file.content,
         symbols: file.symbols.map((symbol) => ({
           symbol,
           nameLower: symbol.name.toLowerCase(),
@@ -68,7 +65,7 @@ class InMemorySearchIndexStore {
 
       const tokens = new Set<string>([
         ...tokenizeForIndex(file.path),
-        ...tokenizeForIndex(contentLower),
+        ...tokenizeForIndex(file.content),
       ]);
       for (const sym of file.symbols) {
         for (const tok of tokenizeForIndex(sym.name)) {
@@ -142,6 +139,14 @@ class InMemorySearchIndexStore {
     const results: SearchResultItem[] = [];
 
     for (const entry of candidateEntries) {
+      let cachedLines: string[] | null = null;
+      const getLines = (): string[] => {
+        if (!cachedLines) {
+          cachedLines = entry.content.split(/\r?\n/);
+        }
+        return cachedLines;
+      };
+
       for (const { symbol: sym, nameLower } of entry.symbols) {
         let matchScore = 0;
         let matchReason = '';
@@ -158,9 +163,10 @@ class InMemorySearchIndexStore {
         }
 
         if (matchScore > 0) {
+          const lines = getLines();
           const start = Math.max(0, sym.startLine - 1);
-          const end = Math.min(entry.lines.length, sym.endLine);
-          const snippet = entry.lines.slice(start, end).join('\n');
+          const end = Math.min(lines.length, sym.endLine);
+          const snippet = lines.slice(start, end).join('\n');
 
           results.push({
             symbolId: `sym:${entry.path}:${sym.name}:${sym.kind}:${sym.startLine}`,
@@ -178,22 +184,26 @@ class InMemorySearchIndexStore {
 
       if (query) {
         const pathMatches = entry.path.toLowerCase().includes(query);
-        const contentMatches = entry.contentLower.includes(query);
+        const lines = getLines();
+        let matchingLine = 1;
+        let contentMatches = false;
 
-        if (pathMatches || contentMatches) {
-          let matchingLine = 1;
-          if (contentMatches) {
-            for (let i = 0; i < entry.lines.length; i += 1) {
-              if (entry.lines[i].toLowerCase().includes(query)) {
-                matchingLine = i + 1;
-                break;
-              }
+        if (query.includes('\n')) {
+          contentMatches = entry.content.toLowerCase().includes(query);
+        } else {
+          for (let i = 0; i < lines.length; i += 1) {
+            if (lines[i].toLowerCase().includes(query)) {
+              contentMatches = true;
+              matchingLine = i + 1;
+              break;
             }
           }
+        }
 
+        if (pathMatches || contentMatches) {
           const start = Math.max(0, matchingLine - 2);
-          const end = Math.min(entry.lines.length, matchingLine + 2);
-          const snippet = entry.lines.slice(start, end).join('\n');
+          const end = Math.min(lines.length, matchingLine + 2);
+          const snippet = lines.slice(start, end).join('\n');
 
           results.push({
             fileId: entry.path,
@@ -230,6 +240,14 @@ class InMemorySearchIndexStore {
     const matchedSymbols: string[] = [];
 
     for (const entry of candidateEntries) {
+      let cachedLines: string[] | null = null;
+      const getLines = (): string[] => {
+        if (!cachedLines) {
+          cachedLines = entry.content.split(/\r?\n/);
+        }
+        return cachedLines;
+      };
+
       for (const { symbol: sym, nameLower } of entry.symbols) {
         let symScore = 0;
         for (const kw of keywordList) {
@@ -239,9 +257,10 @@ class InMemorySearchIndexStore {
 
         if (symScore > 0) {
           matchedSymbols.push(sym.name);
+          const lines = getLines();
           const start = Math.max(0, sym.startLine - 1);
-          const end = Math.min(entry.lines.length, sym.endLine);
-          const snippet = entry.lines.slice(start, end).slice(0, 5).join('\n');
+          const end = Math.min(lines.length, sym.endLine);
+          const snippet = lines.slice(start, end).slice(0, 5).join('\n');
 
           scoredCitations.push({
             score: symScore,
@@ -262,13 +281,14 @@ class InMemorySearchIndexStore {
         if (pathLower.includes(kw)) pathScore += 1;
       }
       if (pathScore > 0) {
+        const lines = getLines();
         scoredCitations.push({
           score: pathScore,
           citation: {
             filePath: entry.path,
             startLine: 1,
-            endLine: Math.min(10, entry.lines.length),
-            snippet: entry.lines.slice(0, 5).join('\n'),
+            endLine: Math.min(10, lines.length),
+            snippet: lines.slice(0, 5).join('\n'),
           },
         });
       }

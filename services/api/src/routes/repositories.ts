@@ -514,10 +514,10 @@ repositoriesRouter.post('/:id/index', analyzeLimiter, async (req: Request, res: 
 
     appendRegisteredRevision(repoId, newRevision);
 
-    res.status(202).json({
+    res.status(200).json({
       message: 'Indexing completed successfully',
-      jobId: `job-${crypto.randomUUID()}`,
       revision: newRevision,
+      summary: analysis.summary,
       ...(analysis.scanId ? { scanId: analysis.scanId } : {}),
     });
   } catch (error) {

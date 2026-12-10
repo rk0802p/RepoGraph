@@ -1,6 +1,6 @@
 # @repograph/shared-types
 
-Canonical TypeScript domain entities, API contracts, and graph interfaces shared across all RepoGraph workspaces (`apps/web`, `services/api`, and `services/worker`).
+Canonical TypeScript domain entities, API contracts, and graph interfaces shared across RepoGraph workspaces (`apps/web` and `services/api`).
 
 ## Core Models
 
