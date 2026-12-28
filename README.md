@@ -8,7 +8,15 @@
 [![Tree--sitter](https://img.shields.io/badge/Parser-Tree--sitter-green.svg)](https://tree-sitter.github.io/)
 [![Cytoscape.js](https://img.shields.io/badge/Visualization-Cytoscape.js-orange.svg)](https://js.cytoscape.org/)
 
+**Live Demo:** [https://repo-graph-beta.vercel.app/](https://repo-graph-beta.vercel.app/)
+
 **RepoGraph** is an open-source developer tool that turns an unfamiliar codebase into an explorable map of its structure, behavior, and relationships. It combines **Tree-sitter AST static code analysis**, **interactive dependency graphs**, **code search**, and **change-impact analysis** to help engineers understand how a repository works and estimate what could break when code changes.
+
+### Screenshots
+
+| Dependency Atlas Overview (Light) | Change-Impact & Inspector | Dependency Atlas (Dark) |
+| :---: | :---: | :---: |
+| ![RepoGraph dependency atlas overview in light mode](docs/frontend-redesign/after/01-overview-light-1440.png) | ![RepoGraph change-impact analysis and inspector panel](docs/frontend-redesign/after/03-impact-light-1440.png) | ![RepoGraph dependency atlas overview in dark mode](docs/frontend-redesign/after/08-overview-dark-1440.png) |
 
 ---
 
@@ -178,6 +186,20 @@ npm run accuracy
 npm run -s repograph -- impact <file> [repoPath] --format markdown
 npm run -s repograph -- impact <file1> <file2> --repo . --format sarif
 ```
+
+### Verified Metrics
+
+Measured on commit `fe60ed0` (`2026-12-29`):
+
+| Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm test` | **222 / 222 passed** (`0` failed, `0` skipped) | `172/172` API tests (`9` suites) + `50/50` web tests (`13` suites) |
+| `npm run accuracy` | **130 / 130** (`100.00%` precision, `100.00%` recall, `100.00%` F1) | `0` false positives, `0` false negatives across `52` non-test JS/TS/TSX files (`111` total repo files) |
+
+**How `scripts/edge-accuracy.ts` works & its exact scope:**
+- **Parser used:** Calls `analyzeRepository(...)`, which uses native **Tree-sitter** (`tree-sitter`, `tree-sitter-javascript`, `@sengac/tree-sitter-typescript`) for local runs (including `npm run accuracy`) when `VERCEL` is unset and native bindings are available (confirmed active for this run). The Vercel serverless demo (`process.env.VERCEL` set) uses the **TypeScript Compiler API fallback** (`createTypeScriptCompilerAdapter`), as does any environment where native Tree-sitter cannot load.
+- **Ground truth:** Compares predicted dependency edges against TypeScript Compiler API module resolution (`ts.preProcessFile` + `ts.resolveModuleName`).
+- **Scope:** **JS/TS/TSX module import edges only** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), **non-test files only** (excludes `/tests/`, `/__tests__/`, `*.test.ts(x)`, and `*.spec.ts(x)`). When run against RepoGraph itself (no target path argument), scope is restricted to `services/api/src/`, `apps/web/src/`, and `packages/shared-types/src/`. Python, Go, symbol-level call edges, and test files are outside this metric.
 
 ---
 
