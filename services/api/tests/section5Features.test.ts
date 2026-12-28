@@ -238,3 +238,29 @@ test("CI-01: CLI impact accepts multiple files via --repo and preserves single-f
   assert.equal(ambiguousRes.exitCode, 1);
   assert.ok(ambiguousRes.stderr.includes("--repo"));
 });
+
+test("CLI rejects invalid formats, missing flag values, and strips --repo value from file args", async () => {
+  const badImpactFmt = await runCli(["impact", "services/api/src/cli.ts", "--format", "xml"]);
+  assert.equal(badImpactFmt.exitCode, 1);
+  assert.ok(badImpactFmt.stderr.includes('Unsupported format "xml"'));
+
+  const badAnalyzeFmt = await runCli(["analyze", ".", "--format", "sarif"]);
+  assert.equal(badAnalyzeFmt.exitCode, 1);
+  assert.ok(badAnalyzeFmt.stderr.includes('Unsupported format "sarif"'));
+
+  const badDiagFmt = await runCli(["diagnostics", ".", "--format", "sarif"]);
+  assert.equal(badDiagFmt.exitCode, 1);
+  assert.ok(badDiagFmt.stderr.includes('Unsupported format "sarif"'));
+
+  const missingFmtVal = await runCli(["analyze", ".", "--format"]);
+  assert.equal(missingFmtVal.exitCode, 1);
+  assert.ok(missingFmtVal.stderr.includes("--format"));
+
+  const missingRepoVal = await runCli(["impact", "services/api/src/cli.ts", "--repo"]);
+  assert.equal(missingRepoVal.exitCode, 1);
+  assert.ok(missingRepoVal.stderr.includes("--repo"));
+
+  const onlyRepoFlag = await runCli(["impact", "--repo", "."]);
+  assert.equal(onlyRepoFlag.exitCode, 1);
+  assert.ok(onlyRepoFlag.stderr.includes("Usage: repograph impact"));
+});

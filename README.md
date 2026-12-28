@@ -193,7 +193,7 @@ Measured on commit `fe60ed0` (`2026-12-29`):
 
 | Check | Result | Notes |
 | :--- | :--- | :--- |
-| `npm test` | **222 / 222 passed** (`0` failed, `0` skipped) | `172/172` API tests (`9` suites) + `50/50` web tests (`13` suites) |
+| `npm test` | **223 / 223 passed** (`0` failed, `0` skipped) | `173/173` API tests (`9` suites) + `50/50` web tests (`13` suites) |
 | `npm run accuracy` | **130 / 130** (`100.00%` precision, `100.00%` recall, `100.00%` F1) | `0` false positives, `0` false negatives across `52` non-test JS/TS/TSX files (`111` total repo files) |
 
 **How `scripts/edge-accuracy.ts` works & its exact scope:**

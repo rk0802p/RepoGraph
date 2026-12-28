@@ -15,6 +15,8 @@ export interface CliResult {
   stderr: string;
 }
 
+const VALUE_FLAGS = new Set(['--format', '-f', '--repo']);
+
 function parseFlag(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx !== -1 && idx + 1 < args.length) {
@@ -25,11 +27,27 @@ function parseFlag(args: string[], flag: string): string | undefined {
   return eqArg ? eqArg.slice(eqPrefix.length) : undefined;
 }
 
+function validateFlagHasValue(args: string[], flag: string): string | null {
+  const idx = args.indexOf(flag);
+  if (idx !== -1) {
+    const next = args[idx + 1];
+    if (!next || next.startsWith('-')) {
+      return `Missing value for flag "${flag}".`;
+    }
+  }
+  const eqPrefix = `${flag}=`;
+  const eqArg = args.find((a) => a.startsWith(eqPrefix));
+  if (eqArg && eqArg.slice(eqPrefix.length).length === 0) {
+    return `Missing value for flag "${flag}".`;
+  }
+  return null;
+}
+
 function stripFlags(args: string[]): string[] {
   const positional: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === '--format' || arg === '-f') {
+    if (VALUE_FLAGS.has(arg)) {
       i += 1;
       continue;
     }
@@ -37,6 +55,17 @@ function stripFlags(args: string[]): string[] {
     positional.push(arg);
   }
   return positional;
+}
+
+function validateFormat(
+  command: string,
+  rawFormat: string,
+  allowed: readonly OutputFormat[]
+): string | null {
+  if (!allowed.includes(rawFormat as OutputFormat)) {
+    return `Unsupported format "${rawFormat}" for "${command}". Expected one of: ${allowed.join(', ')}.`;
+  }
+  return null;
 }
 
 export function formatImpactAsSarif(report: ChangeImpactReport): Record<string, unknown> {
@@ -133,8 +162,6 @@ function formatDiagnosticsMarkdown(diag: GraphDiagnosticsReport): string {
 export async function runCli(argv: string[]): Promise<CliResult> {
   const command = argv[0];
   const rest = argv.slice(1);
-  const format = (parseFlag(rest, '--format') ?? parseFlag(rest, '-f') ?? 'json') as OutputFormat;
-  const positional = stripFlags(rest);
 
   if (!command || command === '--help' || command === '-h') {
     return {
@@ -152,6 +179,17 @@ export async function runCli(argv: string[]): Promise<CliResult> {
     };
   }
 
+  for (const flag of ['--format', '-f', '--repo']) {
+    const flagError = validateFlagHasValue(rest, flag);
+    if (flagError) {
+      return { exitCode: 1, stdout: '', stderr: flagError };
+    }
+  }
+
+  const rawFormat = parseFlag(rest, '--format') ?? parseFlag(rest, '-f') ?? 'json';
+  const format = rawFormat as OutputFormat;
+  const positional = stripFlags(rest);
+
   if (command === 'mcp') {
     const repoPath = positional[0] ?? '.';
     await startMcpStdioServer(repoPath);
@@ -159,12 +197,20 @@ export async function runCli(argv: string[]): Promise<CliResult> {
   }
 
   if (command === 'analyze') {
+    const formatError = validateFormat('analyze', rawFormat, ['json', 'markdown']);
+    if (formatError) {
+      return { exitCode: 1, stdout: '', stderr: formatError };
+    }
     const target = positional[0] ?? '.';
     const resolved = await resolveRepository(target);
     if ('error' in resolved) {
       return { exitCode: 1, stdout: '', stderr: resolved.error };
     }
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const stdout =
       format === 'markdown'
         ? formatAnalysisMarkdown(analysis)
@@ -173,6 +219,10 @@ export async function runCli(argv: string[]): Promise<CliResult> {
   }
 
   if (command === 'impact') {
+    const formatError = validateFormat('impact', rawFormat, ['json', 'markdown', 'sarif']);
+    if (formatError) {
+      return { exitCode: 1, stdout: '', stderr: formatError };
+    }
     const repoFlag = parseFlag(rest, '--repo');
     let changedFiles: string[];
     let target: string;
@@ -231,12 +281,20 @@ export async function runCli(argv: string[]): Promise<CliResult> {
   }
 
   if (command === 'diagnostics') {
+    const formatError = validateFormat('diagnostics', rawFormat, ['json', 'markdown']);
+    if (formatError) {
+      return { exitCode: 1, stdout: '', stderr: formatError };
+    }
     const target = positional[0] ?? '.';
     const resolved = await resolveRepository(target);
     if ('error' in resolved) {
       return { exitCode: 1, stdout: '', stderr: resolved.error };
     }
-    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository);
+    const analysis = await getOrAnalyzeRepository(resolved.rootDirectory, resolved.repository, {
+      workspacePackages: resolved.workspacePackages,
+      commitSha: resolved.commitSha,
+      branch: resolved.branch,
+    });
     const diag = analyzeGraphDiagnostics(analysis.graph);
     const stdout =
       format === 'markdown'
